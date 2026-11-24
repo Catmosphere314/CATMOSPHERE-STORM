@@ -578,22 +578,29 @@ def generate_forecast_config(
         "base_year": init_year,
         "ensemble_member": member_idx,
         "init_date": init_date,
+        "lead_months": int(lead_months),
+        "forecast_env_year": int(env_year),
+        # Optional override for an ongoing SH season:
+        # "season_year_by_basin": {"SP": 2025, "SI": 2025}
         "months": {},
     }
 
     for m in range(1, 13):
         phase = phase_schedule.get(m, "NEU")
-        if m in observed_months:
-            config["months"][str(m)] = {
-                "source": "observed",
-                "phase": phase,
-                "env_year": init_year,
-            }
-        elif m in forecast_months:
+        # Forecast leads may wrap into the following calendar year. When
+        # e.g. init=September and lead=6, Jan/Feb refer to NEXT year; they
+        # must override the default 'observed Jan..Aug' list, not vice versa.
+        if m in forecast_months:
             config["months"][str(m)] = {
                 "source": "forecast",
                 "phase": phase,
                 "env_year": env_year,
+            }
+        elif m in observed_months:
+            config["months"][str(m)] = {
+                "source": "observed",
+                "phase": phase,
+                "env_year": init_year,
             }
         else:
             config["months"][str(m)] = {
