@@ -21,7 +21,8 @@ import statsmodels.api as sm
 import xarray as xr
 
 from CODE import genesis_dataset as gd
-from CODE.genesis_complementary import feature_path
+from CODE.genesis_complementary import load_reference
+from CODE.seasonal_index_assembly import assemble_index
 
 RAW_FEATURE = {"NA": "rsst", "EP": "rsst_bis", "WP": "eio_dynamic", "SP": "roni_ond"}
 
@@ -34,6 +35,11 @@ class GenesisGLMSampler:
         self.meta = metadata
         self.exposure = exposure
         self.regions = region_weights
+        if metadata.get("monthly_component_version") != 2:
+            raise ValueError(
+                "GLM fitting artifacts predate monthly component integration; refit the GLM"
+            )
+        self.reference = load_reference(root) if basin == "SP" else None
         self.months = tuple(int(m) for m in metadata["active_months"])
         self.area_unit = float(metadata["area_unit_km2"])
         self.reference_days = float(metadata["reference_month_days"])
@@ -83,33 +89,74 @@ class GenesisGLMSampler:
             raise ValueError(f"{basin}: current OSM mask differs from GLM fit")
         return cls(basin, root, model, meta, exposure, regions)
 
-    def _raw_complement(self, env_year, month):
+    def index_values_for_scenario(self, env_years, months=None):
+        """Raw seasonal/rolling index values for the SELECTED synthetic scenario.
+
+        Called once per scenario, not once per cell.  NA/EP have one common
+        JASO value across months, WP has month-varying EIO, and SP has OND.
+        The optional returned mapping can also be saved in scenario provenance.
+        """
+        if self.basin not in RAW_FEATURE:
+            return {}
+        selected_months = self.months if months is None else tuple(map(int, months))
+        return {
+            month: assemble_index(
+                self.root,
+                self.basin,
+                month,
+                env_years,
+                sp_mode=self.meta.get("roni_mode", "official"),
+                reference=self.reference,
+            )
+            for month in selected_months
+        }
+
+    def _index_spec(self):
         if self.basin not in RAW_FEATURE:
             return None
-        path = feature_path(self.root, self.basin, env_year, month)
-        if not path.exists():
-            raise FileNotFoundError(
-                f"{path}: complementary genesis predictor missing; "
-                "run historical/forecast feature preparation first"
+        name = RAW_FEATURE[self.basin]
+        if self.basin == "SP":
+            mean, sd = self.meta["scalers"]["roni_ond_by_season"]
+            model_name = "roni_ond_standardized"
+        else:
+            mean, sd = self.meta["scalers"][name]
+            model_name = {"NA": "rsst", "EP": "rsst_bis", "WP": "z_eio_dynamic"}[
+                self.basin
+            ]
+        return name, float(mean), float(sd), model_name
+
+    @lru_cache(maxsize=1)
+    def _index_effect_on_valid_cells(self):
+        """Exact derivative d(log mean)/d(standardized climate index).
+
+        Handles the chosen SP RONI x soft region interaction.  Rejects any
+        unrecognized formula term, rather than risk an inaccurate fast path.
+        """
+        spec = self._index_spec()
+        if spec is None:
+            return None
+        idx_name = spec[3]
+        coefficients = np.zeros(int(self.valid.sum()), dtype=float)
+        found = False
+        for param_name, beta in self.model.params.items():
+            parts = param_name.split(":")
+            if idx_name not in parts:
+                continue
+            found = True
+            others = [part for part in parts if part != idx_name]
+            if not others:
+                coefficients += float(beta)
+            elif len(others) == 1 and others[0] in self.regions:
+                coefficients += float(beta) * self.regions[others[0]][self.valid]
+            else:
+                raise ValueError(
+                    f"Unsupported climate-index interaction {param_name!r}"
+                )
+        if not found:
+            raise ValueError(
+                f"{self.basin} GLM contains no {idx_name!r} term; formula mismatch"
             )
-        json_file = path.with_suffix(".json")
-        if not json_file.exists():
-            raise FileNotFoundError(
-                f"{json_file}: missing complementary predictor provenance"
-            )
-        info = json.loads(json_file.read_text())
-        if info.get("value_kind") != "raw_before_training_standardization":
-            raise ValueError(f"{path}: incorrect scaler convention")
-        val = float(np.load(path))
-        if not np.isfinite(val):
-            raise ValueError(f"{path}: nonfinite predictor")
-        if info.get("status", "").startswith("neutral_") or info.get(
-            "status", ""
-        ).startswith("partial_"):
-            print(
-                f"[GLM {self.basin}] {env_year}/{month}: {info['status']}", flush=True
-            )
-        return val
+        return coefficients
 
     def _global_field(self, stem, env_year, month):
         filename = self.root / "env_yearly" / f"{stem}_{env_year}_{month}.npy"
@@ -122,7 +169,7 @@ class GenesisGLMSampler:
         ilon = np.rint((self.lons % 360) / 0.25).astype(int) % 1440
         return np.asarray(a[np.ix_(ilat, ilon)])[self.valid].astype(float)
 
-    def predictor_frame(self, month, env_year, calendar_year=None):
+    def predictor_frame(self, month, env_year, calendar_year=None, *, raw_index=None):
         """Same columns, transformations, spatial cells and offset as fitting."""
         month, env_year = int(month), int(env_year)
         calendar_year = int(calendar_year if calendar_year is not None else env_year)
@@ -147,7 +194,11 @@ class GenesisGLMSampler:
         row["eta_clip"] = row.eta850.clip(upper=float(self.meta["eta_clip"]))
         raw_name = RAW_FEATURE.get(self.basin)
         if raw_name is not None:
-            row[raw_name] = self._raw_complement(env_year, month)
+            if raw_index is None or not np.isfinite(float(raw_index)):
+                raise ValueError(
+                    f"{self.basin}: raw climate index must be supplied for selected scenario"
+                )
+            row[raw_name] = float(raw_index)
         row["region"] = self.region_labels
         if self.basin == "NI":
             row["ni_season"] = (
@@ -191,49 +242,103 @@ class GenesisGLMSampler:
             raise ValueError(f"{self.basin}/{env_year}/{month}: non-finite predictor")
         return row
 
-    @lru_cache(maxsize=128)
-    def expected_grid(self, month, env_year, calendar_year=None):
-        """Cached expected monthly genesis counts over the *fitted* 1° grid."""
-        frame = self.predictor_frame(month, env_year, calendar_year)
+    @lru_cache(maxsize=1024)
+    def _baseline_expected_grid(self, month, env_year, calendar_year):
+        """One expensive statsmodels prediction per unique meteorological field.
+
+        The climate index is fixed at the TRAINING MEAN, so its standardized
+        covariate is zero.  Per-scenario scalar variation is applied with an
+        analytically exact multiplicative correction in expected_grid().
+        """
+        spec = self._index_spec()
+        frame = self.predictor_frame(
+            month,
+            env_year,
+            calendar_year,
+            raw_index=(spec[1] if spec is not None else None),
+        )
         mu = gd.predict_cell_counts(self.model, frame).to_numpy()
-        if not np.all(np.isfinite(mu)) or np.any(mu < 0):
-            raise ValueError("Invalid predicted Poisson means")
+        if not np.isfinite(mu).all() or np.any(mu < 0):
+            raise ValueError("Invalid baseline Poisson mean")
         grid = np.zeros(self.shape, dtype=np.float64)
         grid[self.valid] = mu
         return grid
 
-    def sample_season(self, env_years, forecast_cfg=None, rng=None, months=None):
-        """Draw independent Poisson counts and locations for each month.
+    def expected_grid(self, month, env_year, calendar_year=None, *, raw_index=None):
+        """Exact scenario-specific expected cell counts, including exposure.
 
-        env_years must give an actual historical year or forecast env_year for
-        EACH fitted month. No silent phase/climatology fallback is allowed.
+        Cache depends on (month, environment ID, calendar year) for baseline.
+        The climate index is NOT hidden in that cache key: its effect is
+        applied explicitly, avoiding repeated expensive GLM design matrices.
+        """
+        month, env_year = int(month), int(env_year)
+        calendar_year = int(calendar_year if calendar_year is not None else env_year)
+        base = self._baseline_expected_grid(month, env_year, calendar_year)
+        spec = self._index_spec()
+        if spec is None:
+            return base
+        if raw_index is None or not np.isfinite(float(raw_index)):
+            raise ValueError(f"{self.basin}: missing scenario climate index")
+        _, mean, sd, _ = spec
+        delta = (float(raw_index) - mean) / sd
+        if delta == 0:
+            return base
+        log_multiplier = delta * self._index_effect_on_valid_cells()
+        if np.max(log_multiplier) > 700 or np.min(log_multiplier) < -700:
+            raise ValueError(
+                "Scenario climate index causes numerical overflow/underflow"
+            )
+        out = base.copy()
+        out[self.valid] *= np.exp(log_multiplier)
+        if not np.all(np.isfinite(out)):
+            raise ValueError("Nonfinite adjusted GLM intensity")
+        return out
+
+    def sample_season(
+        self,
+        env_years,
+        forecast_cfg=None,
+        rng=None,
+        months=None,
+        raw_indices=None,
+        calendar_years=None,
+    ):
+        """Sample genesis from the coherent season's reconstructed climate indices.
+
+        All input environmental years are selected by the season selector.
+        calendar_years specifies the *actual simulation calendar* year per
+        month, distinct from forecast source IDs (e.g. member env_year=10012).
         """
         if env_years is None:
-            raise ValueError("GLM genesis requires --yearly environmental fields")
+            raise ValueError("GLM genesis requires annual environmental fields")
         rng = np.random if rng is None else rng
         months_out, lon_out, lat_out = [], [], []
-        selected_months = (
-            self.months if months is None else tuple(int(m) for m in months)
-        )
+        selected_months = self.months if months is None else tuple(map(int, months))
         if any(m not in self.months for m in selected_months):
             raise ValueError(f"Invalid requested months for {self.basin}")
+        if raw_indices is None:
+            raw_indices = self.index_values_for_scenario(env_years, selected_months)
         for month in selected_months:
-            env_year = env_years.get(month, env_years.get(str(month)))
-            if env_year is None:
-                raise ValueError(
-                    f"{self.basin}: missing environmental year for month {month}"
+            source_year = env_years.get(month, env_years.get(str(month)))
+            if source_year is None:
+                raise ValueError(f"{self.basin}: missing env_year for month {month}")
+            if calendar_years is not None:
+                physical_year = int(calendar_years[month])
+            elif forecast_cfg is not None:
+                from CODE.season_scenarios import source_calendar_year
+
+                target = forecast_cfg.get("season_year_by_basin", {}).get(
+                    self.basin, forecast_cfg["base_year"]
                 )
-            # In forecast mode, the physical year is not the synthetic env-year ID
-            # (e.g. env_year=10012); it is the forecast initialization year.
-            if forecast_cfg:
-                year = int(forecast_cfg["base_year"])
-                init_month = int(str(forecast_cfg["init_date"])[5:7])
-                # A Nov initialization can generate Jan-Apr in the NEXT year.
-                if month < init_month:
-                    year += 1
+                physical_year = source_calendar_year(int(target), month, self.basin)
             else:
-                year = int(env_year)
-            mu = self.expected_grid(month, int(env_year), year)
+                physical_year = int(source_year)
+            mu = self.expected_grid(
+                month,
+                int(source_year),
+                physical_year,
+                raw_index=raw_indices.get(month),
+            )
             total = float(mu.sum())
             if total <= 0:
                 continue
