@@ -955,9 +955,17 @@ def genesis_glm_fitting(
             os.path.join(__location__, "Monthly_mean_SST.nc"), config_basins["WP"]
         )
     if "SP" in basins:
-        climate_extra["SP"] = gd.sp_roni_monthly(
-            os.path.join(__location__, "roni.csv"), config_basins["SP"]
-        )
+        from CODE.genesis_complementary import sp_roni_from_proxy
+
+        sp_mode = os.environ.get("STORM_SP_RONI_MODE", "official").strip().lower()
+        if sp_mode not in ("official", "calibrated_proxy", "era5_proxy"):
+            raise ValueError(f"Invalid STORM_SP_RONI_MODE={sp_mode!r}")
+        if sp_mode == "era5_proxy":
+            climate_extra["SP"] = sp_roni_from_proxy(__location__, config_basins["SP"])
+        else:
+            climate_extra["SP"] = gd.sp_roni_monthly(
+                os.path.join(__location__, "roni.csv"), config_basins["SP"]
+            )
 
     model_df = {}
     for basin, cfg in config_basins.items():
@@ -1032,12 +1040,33 @@ def genesis_glm_fitting(
                 "area_unit_km2": config_basins[basin].area_unit_km2,
                 "reference_month_days": config_basins[basin].reference_month_days,
             }
-            if basin == "WP":
-                meta["eio_monthly_climatology"] = eio_monthly_reference(
-                    Path(__location__) / "Monthly_mean_SST.nc",
-                    int(period[0]),
-                    int(period[1]) + 1,
-                )
+            if basin in ("WP", "SP"):
+                from CODE.genesis_complementary import load_reference
+
+                monthly_ref = load_reference(__location__)
+                if monthly_ref["historical_period"] != [int(period[0]), int(period[1])]:
+                    raise ValueError(
+                        "Monthly climate reference historical period does not match GLM fitting period; rerun MASTER_climatology"
+                    )
+                if basin == "WP":
+                    meta["eio_monthly_climatology"] = monthly_ref[
+                        "eio_monthly_climatology"
+                    ]
+                if basin == "SP":
+                    meta["roni_mode"] = sp_mode
+                    meta["roni_variance_factor"] = monthly_ref["roni_variance_factor"]
+                    meta["roni_proxy_to_official"] = monthly_ref[
+                        "roni_proxy_to_official"
+                    ]
+                    if (
+                        sp_mode == "calibrated_proxy"
+                        and monthly_ref["roni_proxy_to_official"] is None
+                    ):
+                        raise ValueError(
+                            "SP calibrated_proxy requested but no overlap with roni.csv"
+                        )
+                    print(f"[GLM SP] fitted RONI source: {sp_mode}")
+            meta["monthly_component_version"] = 2
             joblib.dump(meta, target / f"metadata_{basin}.joblib")
             coarse_exposure[basin].to_netcdf(
                 target / f"osm_genesis_exposure_{basin}_1deg.nc"
