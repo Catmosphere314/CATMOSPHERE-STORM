@@ -18,6 +18,7 @@ from datetime import date, timedelta
 from scipy import stats
 import os
 import sys
+import pandas as pd
 from CODE.siena_utils import TS_THRESHOLD_MS
 
 
@@ -186,8 +187,14 @@ def extract_data(data, final_year):
         *YEARLIST_INTERP.npy*: Year of TC genesis
     """
 
+
+
     basin = data.basin.values
-    years = data.season.values
+
+    first_times = data["iso_time"].isel(date_time=0).values.astype("U")
+    first_times = np.char.strip(first_times)
+
+    years = pd.to_datetime(first_times, errors="coerce").year.to_numpy()
     wind = data.wmo_wind.values
     wind = wind * 0.51444444  # convert from knots to m/s
     pres = data.wmo_pres.values
