@@ -322,6 +322,104 @@ def extract_data(data, final_year):
     np.save(os.path.join(dir_path, "YEARLIST_INTERP.npy"), yearlist)
 
 
+# Real ERA5 year-month environmental lookup for the observed training tracks.
+# Files are the same env_yearly/*.npy fields consumed by the simulator.
+def _observation_calendar(times_days):
+    """Return actual calendar years/months from IBTrACS days since 1858-11-17.
+
+    TIMELIST_INTERP is NOT the IBTrACS season field: southern-hemisphere
+    storms routinely span two calendar years.  Round to the nearest minute
+    because extract_data stores timestamps rounded to 0.001 day.
+    """
+    times = np.asarray(times_days, dtype=np.float64)
+    if not np.isfinite(times).all():
+        raise ValueError("Nonfinite IBTrACS timestamp")
+    dt = np.datetime64("1858-11-17T00:00") + np.rint(times * 1440).astype(
+        "timedelta64[m]"
+    )
+    year = dt.astype("datetime64[Y]").astype(int) + 1970
+    month = dt.astype("datetime64[M]").astype(int) % 12 + 1
+    return year.astype(np.int32), month.astype(np.int8)
+
+
+def _nearest_indices(grid, values, cyclic=False):
+    """Vectorized nearest index on monotone lat/lon grids; longitude wraps."""
+    grid = np.asarray(grid, dtype=float)
+    values = np.asarray(values, dtype=float)
+    if grid.ndim != 1 or len(grid) < 2 or not np.isfinite(grid).all():
+        raise ValueError("Environmental coordinate grid must be a finite 1-D array")
+    ascending = grid[1] > grid[0]
+    gg = grid if ascending else grid[::-1]
+    if not np.all(np.diff(gg) > 0):
+        raise ValueError("Environmental coordinates must be strictly monotonic")
+    if cyclic:
+        # Add a halo of 360-degree-shifted endpoint cells so a point close
+        # to the longitude seam can select the correct wrapped neighbour.
+        values = (values - gg[0]) % 360.0 + gg[0]
+        extension = np.r_[gg[-1] - 360.0, gg, gg[0] + 360.0]
+        hi = np.searchsorted(extension, values, side="left")
+        lo = np.clip(hi - 1, 0, len(extension) - 1)
+        hi = np.clip(hi, 0, len(extension) - 1)
+        ix = np.where(
+            np.abs(extension[lo] - values) <= np.abs(extension[hi] - values), lo, hi
+        )
+        indices = (ix - 1) % len(gg)
+    else:
+        hi = np.searchsorted(gg, values, side="left")
+        lo = np.clip(hi - 1, 0, len(gg) - 1)
+        hi = np.clip(hi, 0, len(gg) - 1)
+        indices = np.where(np.abs(gg[lo] - values) <= np.abs(gg[hi] - values), lo, hi)
+    return indices if ascending else len(grid) - 1 - indices
+
+
+def _fill_actual_environment(
+    groups, track, pressure, pressure_pi, pressure_mslp, latitudes, longitudes, base_dir
+):
+    """Load each (year,month,variable) ONCE; sample all matching track and
+    pressure observations in one vectorized pass. Never use climatology fallback.
+
+    groups[(year,month)] = list of (kind, basin_idx, position, lat, lon)
+    kind 0=track, 1=pressure. All 0.25 degree ERA5 grids are expected to
+    share the coordinates supplied by the historical SST NetCDF.
+    """
+    yearly = os.path.join(base_dir, "env_yearly")
+    file_count = 0
+    for (yr, mo), refs in sorted(groups.items()):
+        coordinates = np.asarray([(r[3], r[4]) for r in refs], dtype=float)
+        ilat = _nearest_indices(latitudes, coordinates[:, 0])
+        ilon = _nearest_indices(longitudes, coordinates[:, 1], cyclic=True)
+        loaded = {}
+        for stem in ("VWS", "RH600", "PI", "MSLP"):
+            path = os.path.join(yearly, f"{stem}_{yr}_{mo}.npy")
+            if not os.path.isfile(path):
+                raise FileNotFoundError(
+                    f"Missing actual ERA5 field: {path}. Run MASTER_climatology.py "
+                    "(including save_yearly_env_fields) before extracting pressure "
+                    "observations. No phase-mean/pool fallback is permitted."
+                )
+            field = np.load(path, mmap_mode="r", allow_pickle=False)
+            if field.ndim != 2 or field.shape != (len(latitudes), len(longitudes)):
+                raise ValueError(
+                    f"Unexpected {path} shape {field.shape}; expected "
+                    f"{(len(latitudes), len(longitudes))}"
+                )
+            loaded[stem] = np.asarray(field[ilat, ilon], dtype=float)
+            file_count += 1
+        for k, (kind, basin, position, _lat, _lon) in enumerate(refs):
+            if kind == 0:
+                track[8][basin][position] = loaded["VWS"][k]
+                track[9][basin][position] = loaded["RH600"][k]
+            else:
+                pressure[8][basin][position] = loaded["VWS"][k]
+                pressure[9][basin][position] = loaded["RH600"][k]
+                pressure_pi[basin][position] = loaded["PI"][k]
+                pressure_mslp[basin][position] = loaded["MSLP"][k]
+    print(
+        f"Sampled actual ERA5 monthly fields for {len(groups)} year-months "
+        f"({file_count} file reads, 4 variables per year-month)"
+    )
+
+
 def TC_variables(
     nyear,
     monthsall,
@@ -331,11 +429,15 @@ def TC_variables(
     rh_fields=None,
     latitudes=None,
     longitudes=None,
+    require_actual_environment=True,
 ):
     """
     Extract the important variables.
-    SIENA extension: keep all storms pooled, add ENSO phase/year and co-located
-    VWS/RH for track and pressure variables.
+    SIENA: retain the legacy output schema, but attach true year-month ERA5
+    VWS/RH/PI/MSLP at the observed timestamp, not ENSO-phase climatologies.
+    Year/month are derived from TIMELIST_INTERP (not storm season).
+    A separate TC_PRESSURE_OBSERVATIONS.npz stores storm IDs, dates and PI
+    needed for leak-free pooled-model benchmarking.
 
     C4 FIX: Poisson rates use exposure-based correction.  Each storm is still
     assigned its genesis-month's ENSO phase (per-month ONI), but the rate
@@ -352,20 +454,6 @@ def TC_variables(
                          count_phase_months().  If None, falls back to the old
                          year-counting approach (which double-counts).
     """
-
-    def _lookup_env(fields, month, phase_name):
-        """Pick the best available field: phase-specific > pooled."""
-        if fields is None:
-            return None
-        key = (month, phase_name)
-        if key in fields:
-            return fields[key]
-        key = (month, None)
-        if key in fields:
-            return fields[key]
-        if month in fields:
-            return fields[month]
-        return None
 
     try:
         latlist = np.load(
@@ -392,11 +480,18 @@ def TC_variables(
         yearlist = np.load(
             os.path.join(__location__, "YEARLIST_INTERP.npy"), allow_pickle=True
         ).item()
+        timelist = np.load(
+            os.path.join(__location__, "TIMELIST_INTERP.npy"), allow_pickle=True
+        ).item()
     except FileNotFoundError:
         print("Files do not exist in " + str(__location__) + ", please check directory")
         return
 
-    from CODE.siena_utils import build_phase_lookup, nearest_env_value, verify_phase_rates
+    from CODE.siena_utils import (
+        build_phase_lookup,
+        nearest_env_value,
+        verify_phase_rates,
+    )
 
     phase_lookup = build_phase_lookup(oni_table)
 
@@ -435,6 +530,28 @@ def TC_variables(
         for idx in range(6)
     }
     genesis_months_phase = {idx: {"LN": [], "NEU": [], "EN": []} for idx in range(6)}
+    # Pre-register every 3-hourly observation; actual fields are sampled in
+    # batches after traversing the tracks (avoids repeated grid file reads).
+    groups = {}
+    pressure_pi = {idx: [] for idx in range(6)}
+    pressure_mslp = {idx: [] for idx in range(6)}
+    pressure_storm_id = {idx: [] for idx in range(6)}
+    pressure_time = {idx: [] for idx in range(6)}
+    pressure_dt_before = {idx: [] for idx in range(6)}
+    pressure_dt_after = {idx: [] for idx in range(6)}
+
+    def register_env(year, month, kind, basin, lat, lon):
+        column = track if kind == 0 else pressure
+        pos = len(column[8][basin])
+        # VWS/RH placeholders are filled by _fill_actual_environment.
+        column[8][basin].append(np.nan)
+        column[9][basin].append(np.nan)
+        groups.setdefault((int(year), int(month)), []).append(
+            (kind, basin, pos, float(lat), float(lon))
+        )
+        if kind == 1:
+            pressure_pi[basin].append(np.nan)
+            pressure_mslp[basin].append(np.nan)
 
     for idx in range(0, 6):
         genesis_wind[idx] = {i: [] for i in monthsall[idx]}
@@ -447,15 +564,23 @@ def TC_variables(
         if len(latlist[i]) > 0:
             idx = basinlist[i][0]
             month = monthlist[i][0]
-            year = int(yearlist[i][0]) if len(yearlist[i]) > 0 else -1
+            times = np.asarray(timelist[i], dtype=float)
+            if len(times) < len(latlist[i]):
+                raise ValueError(
+                    f"Storm {i}: {len(times)} timestamps but "
+                    f"{len(latlist[i])} positions"
+                )
+            times = times[: len(latlist[i])]
+            actual_years, actual_months = _observation_calendar(times)
+            genesis_year = int(actual_years[0])
+            year = genesis_year  # calendar year, not IBTrACS season
 
-            # Phase from genesis month's ONI value (per-month assignment)
+            # Phase of genesis for legacy Poisson/phase-specific genesis outputs.
             phase = phase_lookup.get((year, month), 1)
             phase_name = {0: "LN", 1: "NEU", 2: "EN"}.get(phase, "NEU")
 
             if month in monthsall[idx]:
                 months[idx].append(month)
-
 
                 # Use peak intensity in first 12h (4 timesteps at 3h) as initial state.
                 # This mitigates the quantization bias from IBTrACS' 5-kt wind binning at
@@ -467,7 +592,9 @@ def TC_variables(
 
                 genesis_wind[idx][month].append(windlist[i][peak_idx])
                 genesis_pressure[idx][month].append(preslist[i][peak_idx])
-                genesis_loc[idx][month].append([latlist[i][peak_idx], lonlist[i][peak_idx]])
+                genesis_loc[idx][month].append(
+                    [latlist[i][peak_idx], lonlist[i][peak_idx]]
+                )
                 genesis_loc_phase[idx][month][phase_name].append(
                     [latlist[i][peak_idx], lonlist[i][peak_idx]]
                 )
@@ -475,11 +602,15 @@ def TC_variables(
                 # Pressure tendency: use the step AFTER the peak, so dp1 represents the
                 # next-step evolution from the peak state.
                 if peak_idx + 1 < len(preslist[i]):
-                    genesis_dpres[idx][month].append(preslist[i][peak_idx + 1] - preslist[i][peak_idx])
+                    genesis_dpres[idx][month].append(
+                        preslist[i][peak_idx + 1] - preslist[i][peak_idx]
+                    )
                 else:
                     # Storm too short to have a "next step" - use the previous step
                     if peak_idx > 0:
-                        genesis_dpres[idx][month].append(preslist[i][peak_idx] - preslist[i][peak_idx - 1])
+                        genesis_dpres[idx][month].append(
+                            preslist[i][peak_idx] - preslist[i][peak_idx - 1]
+                        )
                     else:
                         # Single-timestep storm, no tendency
                         genesis_dpres[idx][month].append(0.0)
@@ -488,20 +619,11 @@ def TC_variables(
                 storms_per_phase[idx][phase] += 1
 
                 for j in range(1 + peak_idx, len(latlist[i]) - 1):
-                    lat_now = latlist[i][j]
-                    lon_now = lonlist[i][j]
-                    vws_val = np.nan
-                    rh_val = np.nan
-                    vws_fld = _lookup_env(vws_fields, month, phase_name)
-                    if vws_fld is not None:
-                        vws_val = nearest_env_value(
-                            vws_fld, latitudes, longitudes, lat_now, lon_now
-                        )
-                    rh_fld = _lookup_env(rh_fields, month, phase_name)
-                    if rh_fld is not None:
-                        rh_val = nearest_env_value(
-                            rh_fld, latitudes, longitudes, lat_now, lon_now
-                        )
+                    lat_now = float(latlist[i][j])
+                    lon_now = float(lonlist[i][j])
+                    obs_year = int(actual_years[j])
+                    obs_month = int(actual_months[j])
+                    obs_phase = phase_lookup.get((obs_year, obs_month), 1)
 
                     track[0][idx].append(latlist[i][j] - latlist[i][j - 1])
                     track[1][idx].append(latlist[i][j + 1] - latlist[i][j])
@@ -509,49 +631,91 @@ def TC_variables(
                     track[3][idx].append(lonlist[i][j + 1] - lonlist[i][j])
                     track[4][idx].append(lat_now)
                     track[5][idx].append(lon_now)
-                    track[6][idx].append(phase)
-                    track[7][idx].append(year)
-                    track[8][idx].append(vws_val)
-                    track[9][idx].append(rh_val)
+                    track[6][idx].append(obs_phase)
+                    track[7][idx].append(obs_year)
+                    register_env(obs_year, obs_month, 0, idx, lat_now, lon_now)
 
                 for j in range(1 + peak_idx, len(preslist[i]) - 1):
-                    if (
-                        np.isnan(preslist[i][j - 1]) == False
-                        and np.isnan(preslist[i][j]) == False
-                        and np.isnan(preslist[i][j + 1]) == False
+                    if not (
+                        np.isfinite(preslist[i][j - 1])
+                        and np.isfinite(preslist[i][j])
+                        and np.isfinite(preslist[i][j + 1])
                     ):
-                        lat_now = latlist[i][j]
-                        lon_now = lonlist[i][j]
-                        vws_val = np.nan
-                        rh_val = np.nan
-                        vws_fld = _lookup_env(vws_fields, month, phase_name)
-                        if vws_fld is not None:
-                            vws_val = nearest_env_value(
-                                vws_fld,
-                                latitudes,
-                                longitudes,
-                                lat_now,
-                                lon_now,
-                            )
-                        rh_fld = _lookup_env(rh_fields, month, phase_name)
-                        if rh_fld is not None:
-                            rh_val = nearest_env_value(
-                                rh_fld,
-                                latitudes,
-                                longitudes,
-                                lat_now,
-                                lon_now,
-                            )
-                        pressure[0][idx].append(preslist[i][j] - preslist[i][j - 1])
-                        pressure[1][idx].append(preslist[i][j + 1] - preslist[i][j])
-                        pressure[2][idx].append(preslist[i][j])
-                        pressure[3][idx].append(lat_now)
-                        pressure[4][idx].append(lon_now)
-                        pressure[5][idx].append(month)
-                        pressure[6][idx].append(phase)
-                        pressure[7][idx].append(year)
-                        pressure[8][idx].append(vws_val)
-                        pressure[9][idx].append(rh_val)
+                        continue
+                    lat_now = float(latlist[i][j])
+                    lon_now = float(lonlist[i][j])
+                    obs_year = int(actual_years[j])
+                    obs_month = int(actual_months[j])
+                    obs_phase = phase_lookup.get((obs_year, obs_month), 1)
+                    pressure[0][idx].append(preslist[i][j] - preslist[i][j - 1])
+                    pressure[1][idx].append(preslist[i][j + 1] - preslist[i][j])
+                    pressure[2][idx].append(preslist[i][j])
+                    pressure[3][idx].append(lat_now)
+                    pressure[4][idx].append(lon_now)
+                    pressure[5][idx].append(obs_month)
+                    pressure[6][idx].append(obs_phase)
+                    pressure[7][idx].append(obs_year)
+                    register_env(obs_year, obs_month, 1, idx, lat_now, lon_now)
+                    pressure_storm_id[idx].append(i)
+                    pressure_time[idx].append(times[j])
+                    pressure_dt_before[idx].append((times[j] - times[j - 1]) * 24)
+                    pressure_dt_after[idx].append((times[j + 1] - times[j]) * 24)
+
+    if require_actual_environment:
+        _fill_actual_environment(
+            groups,
+            track,
+            pressure,
+            pressure_pi,
+            pressure_mslp,
+            latitudes,
+            longitudes,
+            __location__,
+        )
+    else:
+        raise ValueError(
+            "Phase-climatological pressure extraction is retired; "
+            "provide real env_yearly files for training"
+        )
+
+    # One row per observed pressure increment, using the same values and
+    # ordering as TC_PRESSURE_VARIABLES.npy for backward compatibility.
+    fields = [
+        "DP0",
+        "DP1",
+        "Pressure",
+        "Latitude",
+        "Longitude",
+        "Month",
+        "Phase",
+        "Year",
+        "VWS",
+        "RH600",
+    ]
+    extras = {
+        "PI": pressure_pi,
+        "MSLP": pressure_mslp,
+        "storm_id": pressure_storm_id,
+        "time_days": pressure_time,
+        "dt_before_h": pressure_dt_before,
+        "dt_after_h": pressure_dt_after,
+    }
+    sidecar = {}
+    for column, name in enumerate(fields):
+        sidecar[name] = np.concatenate(
+            [np.asarray(pressure[column][b], dtype=float) for b in range(6)]
+        )
+    for name, values in extras.items():
+        sidecar[name] = np.concatenate(
+            [np.asarray(values[b], dtype=float) for b in range(6)]
+        )
+    sidecar["basin_idx"] = np.concatenate(
+        [np.full(len(pressure[0][b]), b, dtype=np.int8) for b in range(6)]
+    )
+    np.savez_compressed(
+        os.path.join(__location__, "TC_PRESSURE_OBSERVATIONS.npz"), **sidecar
+    )
+    print(f"Saved {len(sidecar['DP0']):,} observation-level pressure records")
 
     # ---- C4 FIX: Exposure-based Poisson rates ----
     # rate_ph = storms_ph × L / M_ph
