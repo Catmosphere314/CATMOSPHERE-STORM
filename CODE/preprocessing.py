@@ -18,8 +18,8 @@ from datetime import date, timedelta
 from scipy import stats
 import os
 import sys
-import pandas as pd
 from CODE.siena_utils import TS_THRESHOLD_MS
+from CODE.pressure_episodes import identify_pressure_episodes
 
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
@@ -187,14 +187,8 @@ def extract_data(data, final_year):
         *YEARLIST_INTERP.npy*: Year of TC genesis
     """
 
-
-
     basin = data.basin.values
-
-    first_times = data["iso_time"].isel(date_time=0).values.astype("U")
-    first_times = np.char.strip(first_times)
-
-    years = pd.to_datetime(first_times, errors="coerce").year.to_numpy()
+    years = data.season.values
     wind = data.wmo_wind.values
     wind = wind * 0.51444444  # convert from knots to m/s
     pres = data.wmo_pres.values
@@ -237,11 +231,9 @@ def extract_data(data, final_year):
                     if "ET" in nature_list:
                         et_idx = nature_list.index("ET")
 
-                        if et_idx > ind[0]:
-                            end = max(ii for ii in ind if ii < et_idx)
-                            ind = ind[: end + 1]
-                        else:
-                            ind = []
+                        # `end` is a TIME INDEX, not an index into `ind`.
+                        # Slice by time values to avoid retaining post-ET fixes.
+                        ind = [ii for ii in ind if ii < et_idx]
 
                     if (
                         len(ind) > 0.0 and basin[i][ind[0]].decode("utf-8") != "SA"
@@ -546,6 +538,11 @@ def TC_variables(
     pressure_time = {idx: [] for idx in range(6)}
     pressure_dt_before = {idx: [] for idx in range(6)}
     pressure_dt_after = {idx: [] for idx in range(6)}
+    pressure_eligible = {idx: [] for idx in range(6)}
+    pressure_episode_id = {idx: [] for idx in range(6)}
+    pressure_wind = {idx: [] for idx in range(6)}
+    pressure_on_land = {idx: [] for idx in range(6)}
+    next_episode_global_id = 0
 
     def register_env(year, month, kind, basin, lat, lon):
         column = track if kind == 0 else pressure
@@ -578,6 +575,18 @@ def TC_variables(
                     f"{len(latlist[i])} positions"
                 )
             times = times[: len(latlist[i])]
+            on_land, point_eligible, local_episode_ids, eligible_pressure_row = (
+                identify_pressure_episodes(
+                    latlist[i], lonlist[i], windlist[i], preslist[i], times
+                )
+            )
+            n_episodes = int(local_episode_ids.max()) + 1
+            global_episode_ids = np.where(
+                local_episode_ids >= 0,
+                local_episode_ids + next_episode_global_id,
+                -1,
+            )
+            next_episode_global_id += n_episodes
             actual_years, actual_months = _observation_calendar(times)
             genesis_year = int(actual_years[0])
             year = genesis_year  # calendar year, not IBTrACS season
@@ -667,6 +676,12 @@ def TC_variables(
                     pressure_time[idx].append(times[j])
                     pressure_dt_before[idx].append((times[j] - times[j - 1]) * 24)
                     pressure_dt_after[idx].append((times[j + 1] - times[j]) * 24)
+                    # Keep legacy pressure rows untouched, but publish ONLY
+                    # whole open-ocean TS episodes to the new research sidecar.
+                    pressure_eligible[idx].append(bool(eligible_pressure_row[j]))
+                    pressure_episode_id[idx].append(int(global_episode_ids[j]))
+                    pressure_wind[idx].append(float(windlist[i][j]))
+                    pressure_on_land[idx].append(bool(on_land[j]))
 
     if require_actual_environment:
         _fill_actual_environment(
@@ -706,6 +721,10 @@ def TC_variables(
         "time_days": pressure_time,
         "dt_before_h": pressure_dt_before,
         "dt_after_h": pressure_dt_after,
+        "pressure_eligible": pressure_eligible,
+        "episode_id": pressure_episode_id,
+        "wind_ms": pressure_wind,
+        "on_land": pressure_on_land,
     }
     sidecar = {}
     for column, name in enumerate(fields):
@@ -719,10 +738,21 @@ def TC_variables(
     sidecar["basin_idx"] = np.concatenate(
         [np.full(len(pressure[0][b]), b, dtype=np.int8) for b in range(6)]
     )
+    eligible = sidecar.pop("pressure_eligible").astype(bool)
+    total_pressure_rows = len(eligible)
+    sidecar = {name: values[eligible] for name, values in sidecar.items()}
+    if len(sidecar["DP0"]):
+        assert np.all(sidecar["episode_id"] >= 0)
+        assert np.all(sidecar["on_land"] == 0)
+        assert np.all(sidecar["wind_ms"] >= TS_THRESHOLD_MS)
     np.savez_compressed(
         os.path.join(__location__, "TC_PRESSURE_OBSERVATIONS.npz"), **sidecar
     )
-    print(f"Saved {len(sidecar['DP0']):,} observation-level pressure records")
+    print(
+        f"Saved {len(sidecar['DP0']):,} ocean TS pressure records "
+        f"(of {total_pressure_rows:,} legacy records, "
+        f"{len(np.unique(sidecar['episode_id'])):,} episodes)"
+    )
 
     # ---- C4 FIX: Exposure-based Poisson rates ----
     # rate_ph = storms_ph × L / M_ph
