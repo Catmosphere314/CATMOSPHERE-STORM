@@ -235,18 +235,18 @@ def check_season(idx, month):
     """
     check = 0
     if idx == 0 or idx == 1:
-        if month > 5 and month < 12:
+        if month >= 5 and month <= 12:
             check = 1
     elif idx == 2:
-        if month > 3 and month < 7:
+        if month >= 3 and month <= 8:
             check = 1
-        elif month > 8 and month < 12:
+        elif month >= 8 and month <= 12:
             check = 1
     elif idx == 3 or idx == 4:
         if month < 5 or month > 10:
             check = 1
     elif idx == 5:
-        if month > 4 and month < 12:
+        if month >= 4 and month <= 12:
             check = 1
     return check
 
@@ -415,7 +415,6 @@ def wind_pressure_relationship(idx_basin, months):
             "beta": beta,
             "sigma": sigma,
             "n_observations": len(df),
-            "n_storms": df["StormID"].nunique(),
         }
     
         # ---------------------------------------
@@ -1319,6 +1318,254 @@ def pressure_coefficients(idx_basin, months, months_for_coef, lambda_phase=None)
 
 
 
+#####################################################
+#        NEW PRESSURE MODEL : same idea but using actual weather information + t-shaped residuals AR(1)
+
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.optimize import minimize_scalar
+from sklearn.preprocessing import SplineTransformer
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_squared_error, mean_absolute_error
+from scipy import stats
+import joblib
+from scipy.optimize import minimize
+
+ROOT = Path.cwd().parent  # set to the repository root if notebook is elsewhere
+DATA_FILE = ROOT / "TC_PRESSURE_OBSERVATIONS.npz"
+BASINS = ["NA", "EP", "WP", "NI", "SI", "SP"]
+BASIN_NAME = {0: "EP", 1 : "NA", 2 : "NI", 3:"SI",4: "SP",5: "WP"}
+RANDOM_SEED = 20261127
+
+def _consecutive_residual_pairs(frame, residuals):
+    """Adjacent residual pairs from one *pressure episode*, exactly 3h apart.
+
+    The first row contains e_{t-1}; the second e_t. For legacy datasets
+    without episode IDs, group by storm_id. Validation splits still use the
+    PARENT storm_id, never episode_id, so a re-entering storm cannot leak
+    across training and holdout sets.
+    """
+    group_col = "episode_id" if "episode_id" in frame.columns else "storm_id"
+    t = frame[[group_col, "time_days"]].copy()
+    t["err"] = np.asarray(residuals, float)
+    t = t.sort_values([group_col, "time_days"], kind="mergesort")
+    prev = t.groupby(group_col)[["err", "time_days"]].shift(1)
+    ok = abs(t.time_days - prev.time_days - 0.125) < 0.002
+    ok &= np.isfinite(prev.err) & np.isfinite(t.err)
+    return prev.err[ok].to_numpy(float), t.err[ok].to_numpy(float)
+
+def _ar1_slope(frame, residuals):
+    prev, curr = _consecutive_residual_pairs(frame, residuals)
+    if len(prev) < 100:
+        raise ValueError("Insufficient 3h consecutive observations for AR(1)")
+    slope = float(np.dot(prev, curr) / np.dot(prev, prev))
+    return float(np.clip(slope, -0.95, 0.95)), len(prev)
+
+
+def _lag1_correlation(frame, residual):
+    prev, curr = _consecutive_residual_pairs(frame, residual)
+    if len(prev) < 10:
+        return np.nan
+    return float(np.corrcoef(prev, curr)[0, 1])
+
+
+class PressureModel:
+    def __init__(self, d_grid=None, ridge=0.0, smooth_ridge=20.0):
+        self.d_grid = (0.01, 0.02, 0.035, 0.05, 0.075, 0.11, 0.2, 0.3, 0.5, 0.8, 1) if d_grid is None else d_grid
+        self.ridge = float(ridge)
+        self.smooth_ridge = float(smooth_ridge)
+
+
+    def save(self, path):
+        if not hasattr(self, "beta_"):
+            raise RuntimeError("The model must be fitted before saving.")
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        joblib.dump(self, path)
+
+    @classmethod
+    def load(cls, path):
+        model = joblib.load(path)
+
+        if not isinstance(model, cls):
+            raise TypeError(f"Expected {cls.__name__}, got {type(model).__name__}")
+
+        return model
+
+    @staticmethod
+    def _raw(frame, d):
+        return np.column_stack([
+            np.asarray(frame["DP0"], float),
+            np.exp(-d * np.asarray(frame["PI_gap"], float)),
+            np.asarray(frame["VWS"], float),
+            np.asarray(frame["RH600"], float),
+        ])
+
+    @staticmethod
+    def _solve(X, y, mu, scale, penalty):
+        Xs = (X - mu) / scale
+        yc = y - y.mean()
+        # Column 1 is the PI exponential. Its COEFFICIENT must remain >= 0.
+        # Ridge regularizes the seasonal/spatial basis more strongly.
+        root_penalty = np.sqrt(penalty)
+        A = np.vstack([Xs, np.diag(root_penalty)])
+        target = np.r_[yc, np.zeros(len(penalty))]
+        beta, residuals, rank,s  = np.linalg.lstsq(A, target, rcond=None)
+        if beta[1] < 0:
+            # Exactly solve the one-active-constraint case beta[1]=0.
+            keep = np.array([k for k in range(len(beta)) if k != 1])
+            solution, residuals, rank,s = np.linalg.lstsq(A[:, keep], target, rcond=None)
+            beta = np.zeros(len(beta)); beta[keep] = solution
+        intercept = float(y.mean())  # intercept in STANDARDIZED-feature coordinates
+        n, p = X.shape
+        dof = n - rank
+
+        # Residual variance
+        res = y - X @ beta
+        sigma2 = np.sum(res**2) / dof
+        # Covariance matrix of estimated parameters
+        cov_beta = sigma2 * np.linalg.inv(X.T @ X)
+        # Standard errors of parameters
+        se_beta = np.sqrt(np.diag(cov_beta))
+        # Student's t-statistics
+        t_stats = beta / se_beta
+        # Two-sided p-values
+        p_values = 2 * stats.t.sf(np.abs(t_stats), df=dof)
+
+        return beta, intercept, float(np.mean((y - (intercept + Xs @ beta))**2)), p_values
+
+
+    def fit_deterministic(self, frame) -> None:
+        """Fit the deterministic model for pressure dynamics.
+        
+        Notes:
+            It uses the RH600, VWS, PI, and previous pressure deficit (P_(t-1) - P_env)
+            
+        """
+        
+        self.extras_train = self._extra(frame, fitting=True)
+        y = np.asarray(frame["DP1"], dtype=float)
+        best = None
+        for d in self.d_grid:
+            X = self._raw(frame, d, self.extras_train)
+            mu = X.mean(axis=0)
+            scale = X.std(axis=0)
+            scale[scale < 1e-8] = 1.0
+            penalty = np.full(X.shape[1], self.smooth_ridge)
+            penalty[:4] = self.ridge
+            beta, intercept, _, p_values = self._solve(X, y, mu, scale, penalty)
+            yhat = intercept + ((X - mu) / scale) @ beta
+            mse = np.mean((y - yhat)**2)
+            if best is None or mse < best[0]:
+                best = (mse, d, mu, scale, beta, intercept)
+        _, self.d_, self.mu_, self.scale_, self.beta_, self.intercept_ = best
+        self.kernel_coefficient_ = self.beta_[1] / self.scale_[1]
+        
+
+
+    def predict_deterministic(self, frame) -> np.Array:
+        """Predict the deterministic central pressure using covariates."""
+        extras = self._extra(frame, fitting=False)
+        X = self._raw(frame, self.d_, extras)
+        return self.intercept_ + ((X - self.mu_) / self.scale_) @ self.beta_
+
+
+    def fit_residuals(self, frame):
+        "Fit the student AR(1) residuals."
+        residual = np.asarray(frame.DP1.to_numpy(
+            float
+        ) - self.predict_deterministic(frame), float)
+
+        rho, _ = _ar1_slope(frame, residual)
+        prev, curr = _consecutive_residual_pairs(frame, residual)
+        eta = curr - rho * prev
+        sd = max(float(np.std(eta)), 0.01)
+
+        def nll(v):
+            df, scale = 2.05 + np.exp(v[0]), np.exp(v[1])
+            return -float(np.mean(stats.t.logpdf(eta / scale, df) - np.log(scale)))
+
+        res = minimize(
+            nll,
+            [np.log(7), np.log(sd)],
+            method="L-BFGS-B",
+            bounds=[(-4, np.log(120)), (np.log(sd / 30), np.log(sd * 30))],
+        )
+
+        self.residuals_df  = 2.05 + np.exp(res.x[0])
+        self.residuals_scale = np.exp(res.x[1])
+
+    def predict_residuals(self, previous : float | None = None, seed : int = 1) -> float:
+        """Predict the student residuals according to the basin-specific fit.
+        
+        Args:
+            previous : previous residual value
+            seed : random seed
+        
+        """
+        if not hasattr(self, "residuals_df"):
+            raise RuntimeError("The residual model must be fitted before sampling.")
+        
+        rng = np.random.default_rng(seed)
+        if previous is None:
+            if abs(self.rho) < 1e-12:
+                return self.residuals_scale * rng.standard_t(self.residuals_df)
+            # Draw all burn-in innovations at once; avoids 80 scalar RNG calls
+            # per storm.  80 terms decay to <2% for |rho|<=0.95.
+            shocks = np.asarray(
+                self.residuals_scale * rng.standard_t(self.residuals_df, size=80),
+                float,
+            )
+            return float(np.dot(shocks, self.rho ** np.arange(79, -1, -1)))
+        return float(
+            self.rho * previous
+            + self.residuals_scale * rng.standard_t(self.residuals_df)
+        )
+
+
+
+def pressure_coefficient_new(idx_basin):
+
+    with np.load(DATA_FILE, allow_pickle=False) as npz:
+        df = pd.DataFrame({k: npz[k] for k in npz.files})
+
+    numeric = ["DP0", "DP1", "Pressure", "Latitude", "Longitude", "VWS", "RH600", "PI", "MSLP", "time_days"]
+    mask = np.isfinite(df[numeric].to_numpy(dtype=float)).all(axis=1)
+    mask &= (df["PI"] > 0) & (df["Pressure"] > 0) & (df["MSLP"] > 0) 
+    mask &= (np.abs(df["dt_before_h"] - 3) < 0.06) & (np.abs(df["dt_after_h"] - 3) < 0.06)
+    df = df.loc[mask].copy()
+    df["basin_idx"] = df["basin_idx"].astype(int)
+    df["storm_id"] = df["storm_id"].astype(int)
+    df["Year"] = df["Year"].astype(int)
+    df["Month"] = df["Month"].astype(int)
+    df["PI_gap"] = np.maximum(0.0, df["Pressure"] - df["PI"])
+    #df["PI_gap"] = df["Pressure"] - df["PI"]
+    df["storm_start_year"] = df.groupby(["basin_idx", "storm_id"])["Year"].transform("min").astype(int)
+    df["day_of_year"] = (pd.to_datetime("1858-11-17") +
+        pd.to_timedelta(df["time_days"], unit="D")).dt.dayofyear
+
+    d_grid = (0.01, 0.02, 0.035, 0.05, 0.075, 0.11, 0.2) 
+    ridge = 0.0
+    smooth_ridge = 20.0
+
+
+    for idx in idx_basin:
+        model = PressureModel(d_grid=d_grid, ridge=ridge, smooth_ridge=smooth_ridge)
+        subset = df.loc[df.basin_idx == idx].copy()
+        model.fit_deterministic(subset)
+        model.fit_residuals(subset)
+        model.save(str(__location__) + f"/pressure_models/{BASIN_NAME[idx]}_pressure_model.joblib")
+
+    
+
+    
+
+
+#######################################################
 
 
 
