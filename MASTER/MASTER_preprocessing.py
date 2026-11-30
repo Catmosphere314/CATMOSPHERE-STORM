@@ -86,7 +86,7 @@ for basin in [b"EP", b"NA", b"NI", b"SI", b"SP", b"WP"]:
     nyear.append(len(np.unique(df1[df1["basin"] == basin]["season"].values)))
 years = np.unique(data.season.values)
 print("number of years: ", len(years), "from", years[0], "to", years[-1])
-preprocessing.extract_data(data, int(years[-1]))
+preprocessing.extract_data(data, int(years[-1]), over_sea = True)
 print("extract_data done")
 
 # Fit STORM-L against the SAME IBTrACS dataset used for other coefficients.
@@ -124,52 +124,43 @@ for idx in range(6):
         f"total={total} (expected={L * len(np.unique(oni_table['year']))})"
     )
 
-# ============================================================================
-# Load VWS/RH fields for TC_variables — phase-aware keying
-# The dict is keyed by (month, phase_str) so that TC_variables can pick
-# the correct field for each storm's ENSO phase.
-# ============================================================================
-print("********************************")
-vws_fields = {}
-rh_fields = {}
-for m in range(1, 13):
-    # Pooled
-    vws_path = os.path.join(__location__, f"Monthly_mean_VWS_{m}.txt")
-    if os.path.exists(vws_path):
-        vws_fields[(m, None)] = np.loadtxt(vws_path)
-    rh_path = os.path.join(__location__, f"Monthly_mean_RH600_{m}.txt")
-    if os.path.exists(rh_path):
-        rh_fields[(m, None)] = np.loadtxt(rh_path)
-    # Phase-specific
-    for phase in ["LN", "NEU", "EN"]:
-        vp = os.path.join(__location__, f"Monthly_mean_VWS_{m}_{phase}.txt")
-        if os.path.exists(vp):
-            vws_fields[(m, phase)] = np.loadtxt(vp)
-        rp = os.path.join(__location__, f"Monthly_mean_RH600_{m}_{phase}.txt")
-        if os.path.exists(rp):
-            rh_fields[(m, phase)] = np.loadtxt(rp)
-print(
-    f"Loaded VWS fields: {len(vws_fields)} entries, RH fields: {len(rh_fields)} entries"
+
+# Historical exposure period
+n_years = period[1] - period[0] + 1
+nyear = [n_years] * 6
+
+# Climate index is still needed for legacy genesis statistics,
+# but not for selecting pressure-model environmental fields.
+oni_table = load_climate_index_table(os.path.join(__location__, "climate_index.csv"))
+
+# Restrict phase exposure to the same calibration period.
+oni_table = oni_table.loc[oni_table["year"].between(period[0], period[1])].copy()
+
+phase_month_counts = count_phase_months(
+    oni_table,
+    months,
+    threshold=abs(threshold),
 )
-latitudes = longitudes = None
-try:
-    ds_env = xr.open_dataset(os.path.join(__location__, "Monthly_mean_SST.nc"))
-    latitudes = ds_env.latitude.values
-    longitudes = ds_env.longitude.values
-    ds_env.close()
-except Exception:
-    pass
+
+# Verify that every active month has a phase classification.
+for idx in range(6):
+    expected = n_years * len(months[idx])
+    actual = sum(phase_month_counts[idx].values())
+
+    if actual != expected:
+        raise ValueError(
+            f"Basin {idx}: expected {expected} climate-index months, found {actual}"
+        )
+
 preprocessing.TC_variables(
     nyear,
     months,
     oni_table=oni_table,
-    vws_fields=vws_fields,
-    rh_fields=rh_fields,
-    latitudes=latitudes,
-    longitudes=longitudes,
     phase_month_counts=phase_month_counts,
+    require_actual_environment=True,
 )
-print("TC_variables done")
+
+print("TC variables and pressure observations generated")
 
 
 print("********************************")
@@ -180,16 +171,24 @@ print("********************************")
 environmental.wind_pressure_relationship(idx_basin, months)
 print("wind_pressure_relationship done")
 
-# Note: calculate_MPI_fields is still run as fallback for basins/months
-# where PI fields may not exist (e.g., missing ERA5 profile data).
-# The pressure_coefficients function will prefer PI over MPI when available.
-print("********************************")
-environmental.calculate_MPI_fields(idx_basin, months, months_for_coef_MPI, mpi_bounds)
-print("calculate_MPI_fields done")
-
-print("********************************")
-environmental.pressure_coefficients(idx_basin, months, months_for_coef_PRESS)
-print("pressure_coefficients done")
+# The new M0 pressure backend uses year-month thermodynamic PI and requires
+# valid fields; legacy MPI/climatological fallback products are generated
+# only when STORM_PRESSURE_BACKEND=legacy.
+# Same backend must be used at fitting and simulation time.
+PRESSURE_BACKEND = os.environ.get("STORM_PRESSURE_BACKEND", "m0_student_ar1").lower()
+if PRESSURE_BACKEND == "m0_student_ar1":
+    print("********************************")
+    environmental.pressure_coefficient_new(idx_basin)
+    print("M0 basin-specific Student-t AR(1) pressure models fitted")
+elif PRESSURE_BACKEND == "legacy":
+    print("********************************")
+    environmental.calculate_MPI_fields(
+        idx_basin, months, months_for_coef_MPI, mpi_bounds
+    )
+    environmental.pressure_coefficients(idx_basin, months, months_for_coef_PRESS)
+    print("Legacy 5-degree pressure models fitted")
+else:
+    raise ValueError(f"Unknown STORM_PRESSURE_BACKEND={PRESSURE_BACKEND!r}")
 
 
 print("********************************")
@@ -200,6 +199,9 @@ else:
     genesis_matrix.genesis_glm_fitting(idx_basin, months, period)
 print("genesis_matrix done")
 
-print("********************************")
-validate_residuals()
-print("residuals validated")
+if PRESSURE_BACKEND == "legacy":
+    print("********************************")
+    validate_residuals()
+    print("legacy two-piece-normal residuals validated")
+else:
+    print("Legacy two-piece-normal diagnostics skipped for M0 Student-t AR(1)")
