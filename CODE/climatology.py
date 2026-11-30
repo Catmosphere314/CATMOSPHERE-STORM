@@ -339,12 +339,13 @@ def climatology_data(year):
         file_name,
     )
 
-    ibtracs_processed_path = local_path + file_name
+    ibtracs_processed_path = local_path + f"/IBTrACS.{str(year[0])}_{str(year[1])}v04r01.nc"
+
     if Path(ibtracs_processed_path).is_file():
         print("IBTRACS already processed")
     else:
         # open file of IBStrack
-        cyclones = xr.open_dataset(ibtracs_processed_path).compute()
+        cyclones = xr.open_dataset(local_path + file_name).compute()
         
         # Select storms by actual calendar year of first observation,
         # not by the IBTrACS seasonal label.
@@ -371,7 +372,7 @@ def climatology_data(year):
         )
 
         filtered_cyclones.to_netcdf(
-            local_path + "/IBTrACS." + str(year[0]) + "_" + str(year[1]) + "v04r01.nc"
+            ibtracs_processed_path
         )
 
 
