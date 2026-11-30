@@ -67,7 +67,7 @@ def assemble_index(
     month: int,
     env_years: Mapping[int, int],
     *,
-    sp_mode: str = "official",
+    sp_mode: str = "era5_proxy", # to check
     reference: Mapping | None = None,
     roni_variance_factor: float | None = None,
 ) -> float | None:
