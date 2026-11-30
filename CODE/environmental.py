@@ -458,22 +458,22 @@ def MPI_function(T, A, B, C):
     return A + B * np.exp(exponent)
 
 
-def Calculate_P(V, Penv, a, b):
-    """
-    Convert Vmax to Pressure following the empirical wind-pressure relationship (Harper 2002, Atkinson and Holliday 1977)
+# def Calculate_P(V, Penv, a, b):
+#     """
+#     Convert Vmax to Pressure following the empirical wind-pressure relationship (Harper 2002, Atkinson and Holliday 1977)
 
-    Input:
-        Vmax: 10-min mean maximum wind speed in m/s
-        Penv: environmental pressure (hPa)
-        a,b: coefficients. See Atkinson_Holliday_wind_pressure_relationship.py
+#     Input:
+#         Vmax: 10-min mean maximum wind speed in m/s
+#         Penv: environmental pressure (hPa)
+#         a,b: coefficients. See Atkinson_Holliday_wind_pressure_relationship.py
 
-    Returns:
-        Pc: central pressure in the eye
+#     Returns:
+#         Pc: central pressure in the eye
 
-    """
+#     """
 
-    Pc = Penv - (V / a) ** (1.0 / b)
-    return Pc
+#     Pc = Penv - (V / a) ** (1.0 / b)
+#     return Pc
 
 
 def calculate_MPI_fields(idx_basin, months, months_for_coef, mpi_bounds):
