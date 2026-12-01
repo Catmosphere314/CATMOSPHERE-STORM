@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
 """
-@author: Nadia Bloemendaal, nadia.bloemendaal@vu.nl
+@author: Mathys Baldacchino, mathys.baldacchino@catmosphere.fr
 
-For more information, please see
+For more information of the inspired model, please see
 Bloemendaal, N., Haigh, I.D., de Moel, H. et al.
 Generation of a global synthetic tropical cyclone hazard dataset using STORM.
 Sci Data 7, 40 (2020). https://doi.org/10.1038/s41597-020-0381-2
 
-This is the STORM module for simulation of the TC pressure
+This is the CATMOSPHERE-STORM module for simulation of the TC pressure
 
-Copyright (C) 2020 Nadia Bloemendaal. All versions released under GNU General Public License v3.0
+Copyright (C) 2026 Mathys Baldacchino. All versions released under GNU General Public License v3.0
 
-Performance notes (SIENA):
+Performance notes:
   - coastal_basemap_data.npy loaded ONCE into module-level cache
     (was: loaded from disk on every non-landfall timestep — 18MB × ~5000 reads)
   - Monthly environmental fields cached by (stem, month, phase) key
@@ -66,6 +66,28 @@ def _get_storm_l_parameters():
 
 # Track model uses 3-hour steps. Historical calibration uses observed dt.
 _SYNTHETIC_STEP_HOURS = 3.0
+
+
+def _get_pressure_backend():
+    backend = os.environ.get("STORM_PRESSURE_BACKEND", "m0_student_ar1").lower()
+    if backend not in {"m0_student_ar1", "legacy"}:
+        raise ValueError(f"Unknown STORM_PRESSURE_BACKEND={backend!r}")
+    return backend
+
+
+@lru_cache(maxsize=6)
+def _get_m0_model(basin):
+    """One trusted calibrated model per basin and worker process."""
+    from CODE.environmental import PressureModel
+
+    model_path = os.path.join(
+        dir_path, "pressure_models", f"{basin}_pressure_model.joblib"
+    )
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(
+            f"Missing M0 model: {model_path}. Run MASTER_preprocessing first."
+        )
+    return PressureModel.load(model_path)
 
 
 from scipy.spatial import cKDTree
@@ -137,27 +159,39 @@ _FIELD_CACHE = OrderedDict()
 _FIELD_CACHE_MAXSIZE = 48
 
 
-def _load_field_cached(stem, month, phase=None, env_year=None):
-    """Load a monthly field, caching the result for subsequent calls.
-    If env_year is set, load year-specific field with phase-mean fallback.
-    Evicts least-recently-used entries when cache exceeds _FIELD_CACHE_MAXSIZE.
+def _load_field_cached(stem, month, phase=None, env_year=None, strict_year=False):
+    """Cache a monthly field; strict_year never hides missing selected years.
+
+    In M0 year-resampled mode we prohibit climatological substitution of an
+    unavailable historical/SEAS5 field. Legacy mode preserves its fallback.
     """
-    key = (stem, month, normalize_phase(phase), env_year)
+    key = (stem, month, normalize_phase(phase), env_year, bool(strict_year))
     if key in _FIELD_CACHE:
         _FIELD_CACHE.move_to_end(key)  # mark as recently used
         return _FIELD_CACHE[key]
 
-    # Load from disk
-    try:
-        if env_year is not None:
-            _stem = stem.replace("Monthly_mean_", "")
-            val = load_field_with_year_fallback(
-                dir_path, _stem, month, phase=phase, env_year=env_year
+    # Load from disk. Strict mode is intentionally not inside try/except.
+    if strict_year and env_year is not None:
+        _stem = stem.replace("Monthly_mean_", "")
+        file_path = os.path.join(
+            dir_path, "env_yearly", f"{_stem}_{env_year}_{month}.npy"
+        )
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(
+                f"M0 selected environmental field missing: {file_path}"
             )
-        else:
-            val = load_monthly_field(dir_path, stem, month, phase=phase)
-    except Exception:
-        val = None
+        val = np.load(file_path)
+    else:
+        try:
+            if env_year is not None:
+                _stem = stem.replace("Monthly_mean_", "")
+                val = load_field_with_year_fallback(
+                    dir_path, _stem, month, phase=phase, env_year=env_year
+                )
+            else:
+                val = load_monthly_field(dir_path, stem, month, phase=phase)
+        except Exception:
+            val = None
 
     _FIELD_CACHE[key] = val
     # Evict oldest entries if over capacity
@@ -533,9 +567,16 @@ def TC_pressure(
 
     # These .npy files are small and loaded once per TC_pressure call
     # (once per year). Acceptable cost — not the bottleneck.
-    JM_pressure = np.load(
-        os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy"), allow_pickle=True
-    ).item()
+    backend = _get_pressure_backend()
+    m0_model = _get_m0_model(basin) if backend == "m0_student_ar1" else None
+    JM_pressure = (
+        np.load(
+            os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy"),
+            allow_pickle=True,
+        ).item()
+        if backend == "legacy"
+        else None
+    )
     Genpres = np.load(
         os.path.join(__location__, "DP0_PRES_GENESIS.npy"), allow_pickle=True
     ).item()
@@ -558,6 +599,13 @@ def TC_pressure(
         count = 0
         p = np.nan
         decay_state = None  # per-storm landfall episode, reset after re-entry
+        # Independent innovation state and RNG per physical cyclone.
+        previous_m0_error = None
+        m0_rng = (
+            np.random.default_rng(int(np.random.randint(0, 2**32 - 1)))
+            if backend == "m0_student_ar1"
+            else None
+        )
         # Precompute exposure on the track (one vectorized lookup per storm).
         # Keep the existing binary center-over-land flag as the V1 trigger.
         landfrac_track = (
@@ -587,27 +635,73 @@ def TC_pressure(
             effective_phase = normalize_phase(month_phases[month])
         ph_code = phase_code(effective_phase) if effective_phase is not None else 1
 
+        strict_year = backend == "m0_student_ar1" and env_year is not None
         Penv_field = _load_field_cached(
-            "Monthly_mean_MSLP", month, phase=effective_phase, env_year=env_year
+            "Monthly_mean_MSLP",
+            month,
+            phase=effective_phase,
+            env_year=env_year,
+            strict_year=strict_year,
         )
         PI_field = _load_field_cached(
-            "Monthly_mean_PI", month, phase=effective_phase, env_year=env_year
+            "Monthly_mean_PI",
+            month,
+            phase=effective_phase,
+            env_year=env_year,
+            strict_year=strict_year,
         )
         VWS_field = _load_field_cached(
-            "Monthly_mean_VWS", month, phase=effective_phase, env_year=env_year
+            "Monthly_mean_VWS",
+            month,
+            phase=effective_phase,
+            env_year=env_year,
+            strict_year=strict_year,
         )
         RH_field = _load_field_cached(
-            "Monthly_mean_RH600", month, phase=effective_phase, env_year=env_year
+            "Monthly_mean_RH600",
+            month,
+            phase=effective_phase,
+            env_year=env_year,
+            strict_year=strict_year,
         )
 
-        constants_pressure = JM_pressure[idx][month]
-        constants_pressure = np.array(constants_pressure)
+        constants_pressure = (
+            np.asarray(JM_pressure[idx][month]) if backend == "legacy" else None
+        )
+        coef = np.asarray(WPR_coefficients[idx][month])
 
-        coef = WPR_coefficients[idx][month]
-        coef = np.array(coef)
-
-        mpi_col = 7 if constants_pressure.shape[1] >= 12 else 6
-        p_threshold = min(constants_pressure[:, mpi_col]) - 10.0
+        # This is only an extreme numerical safeguard, NOT a monthly PI floor.
+        # Do not silently use climatological 5-degree PI minima for M0.
+        if backend == "legacy":
+            mpi_col = 7 if constants_pressure.shape[1] >= 12 else 6
+            p_threshold = min(constants_pressure[:, mpi_col]) - 10.0
+        else:
+            p_threshold = 500.0
+            missing = [
+                key
+                for key, field in (
+                    ("MSLP", Penv_field),
+                    ("PI", PI_field),
+                    ("VWS", VWS_field),
+                    ("RH600", RH_field),
+                )
+                if field is None
+            ]
+            if missing:
+                raise FileNotFoundError(
+                    f"{basin} {env_year=} {month=}: missing fields for M0: {missing}"
+                )
+            for label, field in (
+                ("MSLP", Penv_field),
+                ("PI", PI_field),
+                ("VWS", VWS_field),
+                ("RH600", RH_field),
+            ):
+                if field.shape != (721, 1440):
+                    raise ValueError(
+                        f"{label} {env_year=} {month=}: expected "
+                        f"(721,1440) grid, got {field.shape}"
+                    )
 
         EP = Genpres[idx][month]
 
@@ -621,6 +715,8 @@ def TC_pressure(
             lon_dummy = _lon_to_idx(lon)
 
             Penv = Penv_field[lat_dummy, lon_dummy]
+            if backend == "m0_student_ar1" and not (np.isfinite(Penv) and Penv > 0):
+                raise ValueError(f"Invalid MSLP at ({lat}, {lon}), month={month}")
 
             if lat0 <= lat <= lat1 and lon0 <= lon <= lon1:
                 if (p < p_threshold) | math.isnan(p):
@@ -639,11 +735,13 @@ def TC_pressure(
                     pressure_list = []
                     wind_list = []
                     decay_state = None
+                    previous_m0_error = None
 
                     [Pmu, Pstd, DP0mu, DP0std, dpmin, dpmax] = EP
                     dp0 = np.random.normal(DP0mu, DP0std)
-                    dp1 = -1.0 * np.abs(dp0)
-                    # dp1 = dp0
+                    # M0 uses the sign of the historically calibrated initial
+                    # tendency; legacy preserves its forced-intensification rule.
+                    dp1 = float(dp0) if backend == "m0_student_ar1" else -abs(dp0)
 
                     pressure_list.append(p)
                     wind_list.append(vmax)
@@ -721,6 +819,11 @@ def TC_pressure(
                     i += 1
 
                 else:  # no landfall
+                    if decay_state is not None and backend == "m0_student_ar1":
+                        # Offshore re-entry starts a new oceanic pressure episode;
+                        # neither innovations nor inland pressure tendency carry over.
+                        previous_m0_error = None
+                        dp1 = 0.0
                     decay_state = None  # new landfall creates a new episode
                     if (p < p_threshold) | math.isnan(p):
                         print("No landfall", p, p_threshold)
@@ -750,71 +853,87 @@ def TC_pressure(
                         i = 1000000000000000
 
                     else:
-                        ind = int(
-                            find_index_pressure(basin, lat, lon, lat0, lon0, lon1)
-                        )
-                        row = constants_pressure[ind]
-                        (
-                            c0,
-                            c1,
-                            c2,
-                            c3,
-                            EPmu,
-                            EPstd_neg,
-                            EPstd_pos,
-                            mpi,
-                            c_vws,
-                            c_rh,
-                            c_en,
-                            c_ln,
-                        ) = _unpack_pressure_row(row)
-
-                        if PI_field is not None:
-                            pi_val = float(PI_field[lat_dummy, lon_dummy])
-                            if np.isfinite(pi_val) and pi_val > 0:
-                                mpi = pi_val
-                        vws = (
-                            float(VWS_field[lat_dummy, lon_dummy])
-                            if VWS_field is not None
-                            else 0.0
-                        )
-                        rh = (
-                            float(RH_field[lat_dummy, lon_dummy])
-                            if RH_field is not None
-                            else 0.0
-                        )
-
-                        y = PRESSURE_JAMES_MASON(
-                            dp1,
-                            p,
-                            c0,
-                            c1,
-                            c2,
-                            c3,
-                            mpi,
-                            vws=vws,
-                            rh=rh,
-                            phase=ph_code,
-                            c_vws=c_vws,
-                            c_rh=c_rh,
-                            c_en=c_en,
-                            c_ln=c_ln,
-                        )
-                        dp0 = _sample_truncated_twopn(
-                            y + EPmu, EPstd_neg, EPstd_pos, dpmin, dpmax
-                        )
-
-                        if p < mpi:
-                            if dp0 < 0:
-                                if count < 5:
-                                    count = count + 1
-                                else:
-                                    dp0 = abs(dp0)
+                        if backend == "m0_student_ar1":
+                            mpi = float(PI_field[lat_dummy, lon_dummy])
+                            vws = float(VWS_field[lat_dummy, lon_dummy])
+                            rh = float(RH_field[lat_dummy, lon_dummy])
+                            if not (
+                                np.isfinite(mpi)
+                                and mpi > 0
+                                and np.isfinite(vws)
+                                and np.isfinite(rh)
+                            ):
+                                raise ValueError(
+                                    f"Invalid M0 environment at {basin} ({lat}, {lon}), "
+                                    f"month={month}, env_year={env_year}"
+                                )
+                            y = m0_model.predict_step(dp1, p, mpi, vws, rh)
+                            previous_m0_error = m0_model.sample_residual(
+                                m0_rng, previous=previous_m0_error
+                            )
+                            dp0 = y + previous_m0_error
                         else:
-                            count = 0
-
-                        if i < int_thres:
-                            dp0 = -1.0 * np.abs(dp0)
+                            ind = int(
+                                find_index_pressure(basin, lat, lon, lat0, lon0, lon1)
+                            )
+                            row = constants_pressure[ind]
+                            (
+                                c0,
+                                c1,
+                                c2,
+                                c3,
+                                EPmu,
+                                EPstd_neg,
+                                EPstd_pos,
+                                mpi,
+                                c_vws,
+                                c_rh,
+                                c_en,
+                                c_ln,
+                            ) = _unpack_pressure_row(row)
+                            if PI_field is not None:
+                                pi_val = float(PI_field[lat_dummy, lon_dummy])
+                                if np.isfinite(pi_val) and pi_val > 0:
+                                    mpi = pi_val
+                            vws = (
+                                float(VWS_field[lat_dummy, lon_dummy])
+                                if VWS_field is not None
+                                else 0.0
+                            )
+                            rh = (
+                                float(RH_field[lat_dummy, lon_dummy])
+                                if RH_field is not None
+                                else 0.0
+                            )
+                            y = PRESSURE_JAMES_MASON(
+                                dp1,
+                                p,
+                                c0,
+                                c1,
+                                c2,
+                                c3,
+                                mpi,
+                                vws=vws,
+                                rh=rh,
+                                phase=ph_code,
+                                c_vws=c_vws,
+                                c_rh=c_rh,
+                                c_en=c_en,
+                                c_ln=c_ln,
+                            )
+                            dp0 = _sample_truncated_twopn(
+                                y + EPmu, EPstd_neg, EPstd_pos, dpmin, dpmax
+                            )
+                            if p < mpi:
+                                if dp0 < 0:
+                                    if count < 5:
+                                        count += 1
+                                    else:
+                                        dp0 = abs(dp0)
+                            else:
+                                count = 0
+                            if i < int_thres:
+                                dp0 = -1.0 * np.abs(dp0)
                         p = round(dp0 + p, 1)
                         dp1 = dp0
 

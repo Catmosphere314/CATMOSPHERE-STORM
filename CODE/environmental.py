@@ -22,11 +22,17 @@ import CODE.preprocessing as preprocessing
 from CODE.siena_utils import solve_ridge
 import os
 import sys
+from pathlib import Path
+import joblib
+from scipy import stats
+from scipy.optimize import minimize
+
 
 pd.options.mode.chained_assignment = None  # default='warn'
 
 __location__ = os.path.realpath(os.getcwd())
 dir_path = __location__
+
 
 def monthly_mean_pressure_STORM(data):
     """
@@ -235,21 +241,20 @@ def check_season(idx, month):
     """
     check = 0
     if idx == 0 or idx == 1:
-        if month > 5 and month < 12:
+        if month >= 5 and month <= 12:
             check = 1
     elif idx == 2:
-        if month > 3 and month < 7:
+        if month >= 3 and month <= 8:
             check = 1
-        elif month > 8 and month < 12:
+        elif month >= 8 and month <= 12:
             check = 1
     elif idx == 3 or idx == 4:
         if month < 5 or month > 10:
             check = 1
     elif idx == 5:
-        if month > 4 and month < 12:
+        if month >= 4 and month <= 12:
             check = 1
     return check
-
 
 
 def wind_pressure_relationship(idx_basin, months):
@@ -280,7 +285,7 @@ def wind_pressure_relationship(idx_basin, months):
     ).item()
     basinlist = np.load(
         os.path.join(__location__, "BASINLIST_INTERP.npy"), allow_pickle=True
-    ).item()    
+    ).item()
     timelist = np.load(
         os.path.join(__location__, "TIMELIST_INTERP.npy"), allow_pickle=True
     ).item()
@@ -293,7 +298,7 @@ def wind_pressure_relationship(idx_basin, months):
     pres_basin = {i: [] for i in range(0, 6)}
     wind_basin = {i: [] for i in range(0, 6)}
     month_basin = {i: [] for i in range(0, 6)}
-    lat_basin = {i: [] for i in range(0,6)}
+    lat_basin = {i: [] for i in range(0, 6)}
 
     for i in range(len(latlist)):
         if len(latlist[i]) > 0:
@@ -306,37 +311,35 @@ def wind_pressure_relationship(idx_basin, months):
                     # Wind needs to be greater than 15 kt.
                     latn = np.abs(lat - latlist[i][j]).argmin()
                     lonn = np.abs(lon - lonlist[i][j]).argmin()
-                    
-                    observation_time = (
-                        pd.Timestamp("1858-11-17")
-                        + pd.to_timedelta(timelist[i][j], unit="D")
+
+                    observation_time = pd.Timestamp("1858-11-17") + pd.to_timedelta(
+                        timelist[i][j], unit="D"
                     )
-    
+
                     valid_i = observation_time.to_period("M").to_timestamp()
 
-                    #Temp fix
+                    # Temp fix
                     if valid_i.year == 1979:
                         continue
-                    mslp_ij = float(
-                        mslp["msl"]
-                        .isel(latitude=latn, longitude=lonn)
-                        .sel(valid_time=valid_i)
-                        .item()
-                    ) / 100
+                    mslp_ij = (
+                        float(
+                            mslp["msl"]
+                            .isel(latitude=latn, longitude=lonn)
+                            .sel(valid_time=valid_i)
+                            .item()
+                        )
+                        / 100
+                    )
 
                     if (
                         preslist[i][j] > 0
                         and mslp_ij - preslist[i][j] > 0
                         and windlist[i][j] > 15.0 * 0.5144444
                     ):
-                        pres_basin[idx].append(
-                            mslp_ij
-                            - preslist[i][j]
-                        )
+                        pres_basin[idx].append(mslp_ij - preslist[i][j])
                         wind_basin[idx].append(windlist[i][j])
                         month_basin[idx].append(month)
                         lat_basin[idx].append(latlist[i][j])
-
 
     coeff_list = {}
     fit_results = {}
@@ -344,7 +347,7 @@ def wind_pressure_relationship(idx_basin, months):
 
     for idx in idx_basin:
         print(f"Analysing basin {idx}")
-        
+
         df = pd.DataFrame(
             {
                 "Wind": wind_basin[idx],
@@ -353,7 +356,7 @@ def wind_pressure_relationship(idx_basin, months):
                 "Latitude": lat_basin[idx],
             }
         )
-    
+
         df = df.replace([np.inf, -np.inf], np.nan)
         df = df.dropna(
             subset=[
@@ -363,22 +366,22 @@ def wind_pressure_relationship(idx_basin, months):
                 "Latitude",
             ]
         )
-    
+
         df = df[
             (df["Wind"] > 0) & (df["Pressure"] > 0) & (df["Month"].isin(months[idx]))
         ].copy()
-    
+
         if len(df) < 30:
             raise ValueError(f"Insufficient observations for basin {idx}")
-    
+
         # ---------------------------------------
         # Build predictors
         # ---------------------------------------
-    
+
         log_dp = np.log(df["Pressure"].to_numpy())
-    
+
         lat = (np.abs(df["Latitude"].to_numpy()) - 20.0) / 10.0
-    
+
         X = np.column_stack(
             [
                 np.ones(len(df)),
@@ -390,21 +393,21 @@ def wind_pressure_relationship(idx_basin, months):
         # ---------------------------------------
         # Fit linear regression in log space
         # ---------------------------------------
-    
+
         beta, _, rank, _ = np.linalg.lstsq(X, y, rcond=None)
-    
+
         if rank < X.shape[1]:
             raise ValueError(f"Rank-deficient regression for basin {idx}")
-    
+
         (
             intercept,
             b_pressure,
             b_lat,
         ) = beta
-    
+
         if b_pressure <= 0:
             raise ValueError(f"Non-positive pressure exponent for basin {idx}")
-    
+
         # ---------------------------------------
         # In-sample diagnostics
         # ---------------------------------------
@@ -415,13 +418,12 @@ def wind_pressure_relationship(idx_basin, months):
             "beta": beta,
             "sigma": sigma,
             "n_observations": len(df),
-            "n_storms": df["StormID"].nunique(),
         }
-    
+
         # ---------------------------------------
         # Convert monthly effect to A_b(m)
         # ---------------------------------------
-    
+
         coeff_list[idx] = {}
         for m in months[idx]:
             log_a = intercept
@@ -456,22 +458,22 @@ def MPI_function(T, A, B, C):
     return A + B * np.exp(exponent)
 
 
-def Calculate_P(V, Penv, a, b):
-    """
-    Convert Vmax to Pressure following the empirical wind-pressure relationship (Harper 2002, Atkinson and Holliday 1977)
+# def Calculate_P(V, Penv, a, b):
+#     """
+#     Convert Vmax to Pressure following the empirical wind-pressure relationship (Harper 2002, Atkinson and Holliday 1977)
 
-    Input:
-        Vmax: 10-min mean maximum wind speed in m/s
-        Penv: environmental pressure (hPa)
-        a,b: coefficients. See Atkinson_Holliday_wind_pressure_relationship.py
+#     Input:
+#         Vmax: 10-min mean maximum wind speed in m/s
+#         Penv: environmental pressure (hPa)
+#         a,b: coefficients. See Atkinson_Holliday_wind_pressure_relationship.py
 
-    Returns:
-        Pc: central pressure in the eye
+#     Returns:
+#         Pc: central pressure in the eye
 
-    """
+#     """
 
-    Pc = Penv - (V / a) ** (1.0 / b)
-    return Pc
+#     Pc = Penv - (V / a) ** (1.0 / b)
+#     return Pc
 
 
 def calculate_MPI_fields(idx_basin, months, months_for_coef, mpi_bounds):
@@ -873,672 +875,287 @@ def _select_lambda_pressure_cv(df_basin, lambda_grid=None, min_fold_size=20):
     return best_lambda, cv_results
 
 
-def pressure_coefficients(idx_basin, months, months_for_coef, lambda_phase=None):
+
+
+
+#####################################################
+# NEW BASIN PRESSURE MODEL: M0 mean + Student-t AR(1) innovations.
+# Exactly one conditional-mean model and one residual law per basin.
+# Calibration and simulation both use hPa / 3 hours; do not use on
+# observations sampled at another cadence without a new fit and sampler.
+
+
+PRESSURE_MODEL_DIR = Path(__location__) / "pressure_models"
+PRESSURE_OBSERVATIONS_PATH = Path(__location__) / "TC_PRESSURE_OBSERVATIONS.npz"
+BASIN_NAME = ["EP", "NA", "NI", "SI", "SP", "WP"]
+
+
+def _pressure_residual_pairs(frame, residuals):
+    """Return adjacent residuals within a genuine pressure episode.
+
+    Train/test grouping must be done on the *parent* storm_id; episode_id
+    only prevents AR carry-over between separate oceanic TS intervals.
     """
-    Calculate pressure coefficients using pooled fitting while preserving the original
-    nonlinear James-Mason / MPI mean structure.
+    group_key = "episode_id" if "episode_id" in frame.columns else "storm_id"
+    ordered = frame[[group_key, "time_days"]].copy()
+    ordered["error"] = np.asarray(residuals, dtype=float)
+    ordered.sort_values([group_key, "time_days"], kind="mergesort", inplace=True)
+    prev = ordered.groupby(group_key)[["error", "time_days"]].shift(1)
+    matches = np.isfinite(ordered["error"]) & np.isfinite(prev["error"])
+    matches &= np.isclose(
+        ordered["time_days"].to_numpy() - prev["time_days"].to_numpy(),
+        0.125,
+        rtol=0.0,
+        atol=0.002,
+    )
+    return (
+        prev.loc[matches, "error"].to_numpy(dtype=float),
+        ordered.loc[matches, "error"].to_numpy(dtype=float),
+    )
 
-    H1 FIX: If lambda_phase is None (default), select lambda per basin via
-    two-stage leave-one-year-out CV. If a float is provided, use that value
-    for all basins (legacy behavior).
 
-    Fitted mean function per local 5x5 degree cell:
-        dp1 = a + b*dp0 + c*exp(-d*(p-MPI)+) + c_vws*VWS + c_rh*RH + c_en*I_EN + c_ln*I_LN + eps
+class PressureModel:
+    """Basin-specific M0 mean and stationary Student-t AR(1) residuals.
 
-    Only the ENSO terms (c_en, c_ln) are shrinkage-penalized.
-    Stored coefficient order per cell is:
-        [a, b, c, d, mu, std_neg, std_pos, mpi, c_vws, c_rh, c_en, c_ln]
-    where mu/std_neg/std_pos are residual moments of eps = dp1 - E[dp1 | X].
+    Predictors, in order: previous 3h pressure change, saturating PI kernel,
+    VWS, RH600. No hard lower bound at the monthly PI estimate.
     """
-    data = xr.open_dataset(os.path.join(__location__, "Monthly_mean_SST.nc"))
-    lon = data.longitude.values
-    lat = data.latitude.values
-    data.close()
-    step = 5
-    pres_variables = np.load(
-        os.path.join(__location__, "TC_PRESSURE_VARIABLES.npy"), allow_pickle=True
-    ).item()
 
-    coeflist = {i: [] for i in range(0, 6)}
-    basin_names = ["EP", "NA", "NI", "SI", "SP", "WP"]
-    lambda_report = {}
+    schema_version = 1
+    cadence_hours = 3.0
 
-    for ii in range(len(idx_basin)):
-        idx = idx_basin[ii]
-        coeflist[idx] = {i: [] for i in months_for_coef[idx]}
+    def __init__(self, d_grid=None, ridge=0.5):
+        self.d_grid = (
+            tuple(d_grid)
+            if d_grid is not None
+            else (0.01, 0.02, 0.035, 0.05, 0.075, 0.11, 0.2)
+        )
+        self.ridge = float(ridge)
 
-        lat0, lat1, lon0, lon11 = preprocessing.BOUNDARIES_BASINS(idx)
-        lat_0 = np.abs(lat - lat1).argmin()
-        lon_0 = np.abs(lon - lon0).argmin()
-
-        # --- H1 FIX: Basin-level lambda selection via CV ---
-        # Pool all months for this basin to select lambda once
-        if lambda_phase is None:
-            df_all_months = pd.DataFrame(
-                {
-                    "Latitude": pres_variables[3][idx],
-                    "Longitude": pres_variables[4][idx],
-                    "Pressure": pres_variables[2][idx],
-                    "DP0": pres_variables[0][idx],
-                    "DP1": pres_variables[1][idx],
-                    "Month": pres_variables[5][idx],
-                    "Phase": pres_variables[6][idx]
-                    if 6 in pres_variables
-                    else np.ones(len(pres_variables[0][idx])),
-                    "Year": pres_variables[7][idx]
-                    if 7 in pres_variables
-                    else np.zeros(len(pres_variables[0][idx])),
-                    "VWS": pres_variables[8][idx]
-                    if 8 in pres_variables
-                    else np.nan * np.ones(len(pres_variables[0][idx])),
-                    "RH600": pres_variables[9][idx]
-                    if 9 in pres_variables
-                    else np.nan * np.ones(len(pres_variables[0][idx])),
-                }
-            )
-            df_all_months = df_all_months[
-                (df_all_months["Pressure"] > 0.0)
-                & (df_all_months["DP0"] > -10000.0)
-                & (df_all_months["DP1"] > -10000.0)
-            ].copy()
-            df_all_months["I_EN"] = (df_all_months["Phase"] == 2).astype(float)
-            df_all_months["I_LN"] = (df_all_months["Phase"] == 0).astype(float)
-            # Use median MPI across all cells as a representative value
-            # (cell-specific MPI is used in the actual fit, this is only for CV)
-            df_all_months["MPI"] = df_all_months["Pressure"].median() - 30.0
-
-            basin_lambda, cv_results = _select_lambda_pressure_cv(
-                df_all_months, lambda_grid=PRESSURE_LAMBDA_GRID
-            )
-            print(f"  {basin_names[idx]}: CV-selected pressure λ={basin_lambda:.1f}")
-            if cv_results:
-                for lam_val, mse_val in cv_results:
-                    print(f"    λ={lam_val:.1f} -> MSE={mse_val:.4f}")
-        else:
-            basin_lambda = float(lambda_phase)
-            print(f"  {basin_names[idx]}: Fixed pressure λ={basin_lambda}")
-        lambda_report[idx] = basin_lambda
-
-        for i in range(len(months[idx])):
-            m = months[idx][i]
-            m_coef = months_for_coef[idx][i]
-            print(idx, m)
-            # Fix 2: Prefer thermodynamic PI fields over empirical MPI
-            pi_path = os.path.join(__location__, f"Monthly_mean_PI_{m}.txt")
-            mpi_path = os.path.join(
-                __location__, "MPI_FIELDS_" + str(idx) + str(m) + ".txt"
-            )
-            if os.path.exists(pi_path):
-                PI_GLOBAL = np.loadtxt(pi_path)
-                lat_0_pi = np.abs(lat - lat1).argmin()
-                lat_1_pi = np.abs(lat - lat0).argmin()
-                lon_0_pi = np.abs(lon - lon0).argmin()
-                lon_1_pi = np.abs(lon - lon11).argmin()
-                MPI_MATRIX = PI_GLOBAL[lat_0_pi:lat_1_pi, lon_0_pi:lon_1_pi]
-                print(f"  Using thermodynamic PI field for month {m}")
-            elif os.path.exists(mpi_path):
-                MPI_MATRIX = np.loadtxt(mpi_path)
-                print(f"  Falling back to empirical MPI field for month {m}")
-            else:
-                print(f"  WARNING: No PI or MPI field found for idx={idx}, month={m}")
-                continue
-
-            # ── Load phase-specific PI fields for point-level assignment ──
-            # Each observation will get PI from its ENSO phase's field at
-            # its exact (lat, lon). This makes fitting consistent with runtime,
-            # where SAMPLE_TC_PRESSURE loads the phase-specific PI at 0.25°.
-            # The pooled MPI_MATRIX above is kept for the 5° cell fallback
-            # stored in row[7] of COEFFICIENTS_JM_PRESSURE.
-            _pi_fields_month = {}
-            _pi_fields_month[None] = PI_GLOBAL if os.path.exists(pi_path) else None
-            for _ph in ["LN", "NEU", "EN"]:
-                _ph_path = os.path.join(__location__, f"Monthly_mean_PI_{m}_{_ph}.txt")
-                if os.path.exists(_ph_path):
-                    _pi_fields_month[_ph] = np.loadtxt(_ph_path)
-                else:
-                    _pi_fields_month[_ph] = _pi_fields_month[None]
-            _n_phase_pi = sum(
-                1
-                for _ph in ["LN", "NEU", "EN"]
-                if _pi_fields_month[_ph] is not _pi_fields_month[None]
-            )
-            print(
-                f"  Point-level PI: {_n_phase_pi}/3 phase-specific fields loaded"
-                f" (fallback to pooled for the rest)"
-            )
-
-            lat_df, lon_df, mpi_df = [], [], []
-            for i0 in range(len(MPI_MATRIX[:, 0])):
-                for j0 in range(len(MPI_MATRIX[0, :])):
-                    lat_df.append(lat[i0 + lat_0])
-                    lon_df.append(lon[j0 + lon_0])
-                    mpi_df.append(MPI_MATRIX[i0, j0])
-
-            df = pd.DataFrame({"Latitude": lat_df, "Longitude": lon_df, "MPI": mpi_df})
-            to_bin = lambda x: np.floor(x / step) * step
-            df["latbin"] = df.Latitude.map(to_bin)
-            df["lonbin"] = df.Longitude.map(to_bin)
-            MPI = df.groupby(["latbin", "lonbin"])["MPI"].apply(list)
-
-            latbins1 = np.linspace(lat0, lat1 - 5, (lat1 - 5 - lat0) // step + 1)
-            lonbins1 = np.linspace(lon0, lon11 - 5, (lon11 - 5 - lon0) // step + 1)
-            matrix_mpi = np.nan * np.ones(
-                (int((lat1 - lat0) / 5), int((lon11 - lon0) / 5))
-            )
-            for latidx in latbins1:
-                for lonidx in lonbins1:
-                    i_ind = int((latidx - lat0) / 5.0)
-                    j_ind = int((lonidx - lon0) / 5.0)
-                    try:
-                        matrix_mpi[i_ind, j_ind] = np.nanmedian(MPI[latidx][lonidx])
-                    except Exception:
-                        matrix_mpi[i_ind, j_ind] = np.nan
-
-            df_data = pd.DataFrame(
-                {
-                    "Latitude": pres_variables[3][idx],
-                    "Longitude": pres_variables[4][idx],
-                    "Pressure": pres_variables[2][idx],
-                    "DP0": pres_variables[0][idx],
-                    "DP1": pres_variables[1][idx],
-                    "Month": pres_variables[5][idx],
-                    "Phase": pres_variables[6][idx]
-                    if 6 in pres_variables
-                    else np.ones(len(pres_variables[0][idx])),
-                    "Year": pres_variables[7][idx]
-                    if 7 in pres_variables
-                    else np.zeros(len(pres_variables[0][idx])),
-                    "VWS": pres_variables[8][idx]
-                    if 8 in pres_variables
-                    else np.nan * np.ones(len(pres_variables[0][idx])),
-                    "RH600": pres_variables[9][idx]
-                    if 9 in pres_variables
-                    else np.nan * np.ones(len(pres_variables[0][idx])),
-                }
-            )
-            df_data = df_data[
-                (df_data["Pressure"] > 0.0)
-                & (df_data["DP0"] > -10000.0)
-                & (df_data["DP1"] > -10000.0)
-                & (df_data["Longitude"] >= lon0)
-                & (df_data["Longitude"] < lon11)
-                & (df_data["Latitude"] >= lat0)
-                & (df_data["Latitude"] < lat1)
+    @staticmethod
+    def _raw(frame, d):
+        gap = np.maximum(
+            0.0,
+            np.asarray(frame["Pressure"], dtype=float)
+            - np.asarray(frame["PI"], dtype=float),
+        )
+        return np.column_stack(
+            [
+                np.asarray(frame["DP0"], dtype=float),
+                np.exp(-d * gap),
+                np.asarray(frame["VWS"], dtype=float),
+                np.asarray(frame["RH600"], dtype=float),
             ]
-            df_data1 = df_data[df_data["Month"] == m].copy()
-            if len(df_data1) == 0:
-                continue
-            df_data1["latbin"] = df_data1.Latitude.map(to_bin)
-            df_data1["lonbin"] = df_data1.Longitude.map(to_bin)
-            df_data1["I_EN"] = (df_data1["Phase"] == 2).astype(float)
-            df_data1["I_LN"] = (df_data1["Phase"] == 0).astype(float)
+        )
 
-            latbins = np.unique(df_data1["latbin"])
-            lonbins = df_data1.groupby("latbin")["lonbin"].apply(list)
-            lon1 = lon11
+    @staticmethod
+    def _solve(X, y, ridge):
+        mu = X.mean(axis=0)
+        scale = X.std(axis=0)
+        scale[scale < 1e-10] = 1.0
+        xs = (X - mu) / scale
+        intercept = float(np.mean(y))
+        penalties = np.sqrt(ridge) * np.eye(X.shape[1])
+        a = np.vstack((xs, penalties))
+        target = np.r_[y - intercept, np.zeros(X.shape[1])]
+        beta = np.linalg.lstsq(a, target, rcond=None)[0]
+        # Positive kernel coefficient: a storm close to monthly PI is
+        # discouraged from further deepening, not hard-clamped at PI.
+        if beta[1] < 0:
+            keep = np.array([0, 2, 3])
+            reduced = np.linalg.lstsq(a[:, keep], target, rcond=None)[0]
+            beta = np.zeros(4)
+            beta[keep] = reduced
+        pred = intercept + xs @ beta
+        return float(np.mean((y - pred) ** 2)), mu, scale, beta, intercept
 
-            matrices = {
-                name: -100 * np.ones((int((lat1 - lat0) / 5), int((lon1 - lon0) / 5)))
-                for name in [
-                    "mean",
-                    "std_neg",
-                    "std_pos",
-                    "c0",
-                    "c1",
-                    "c2",
-                    "c3",
-                    "cvws",
-                    "crh",
-                    "cen",
-                    "cln",
-                ]
-            }
-            lijst = []
-            for latidx in latbins:
-                for lonidx in np.unique(lonbins[latidx]):
-                    lijst.append((latidx, lonidx))
+    def fit_deterministic(self, frame):
+        y = np.asarray(frame["DP1"], dtype=float)
+        if len(y) < 40 or not np.isfinite(y).all():
+            raise ValueError("Need at least 40 finite pressure observations to fit M0")
+        best = None
+        for d in self.d_grid:
+            x = self._raw(frame, d)
+            if not np.isfinite(x).all():
+                raise ValueError("M0 predictor matrix includes nonfinite values")
+            mse, mu, scale, beta, intercept = self._solve(x, y, self.ridge)
+            if best is None or mse < best[0]:
+                best = (mse, d, mu, scale, beta, intercept)
+        (
+            self.train_mse_,
+            self.d_,
+            self.mu_,
+            self.scale_,
+            self.beta_,
+            self.intercept_,
+        ) = best
+        return self
 
-            failed = 0
-            for latidx in latbins:
-                for lonidx in np.unique(lonbins[latidx]):
-                    i_ind = int((latidx - lat0) / 5.0)
-                    j_ind = int((lonidx - lon0) / 5.0)
-                    subset = []
-                    _phase_int_to_str = {0: "LN", 1: "NEU", 2: "EN"}
-                    for lat_sur in [-5, 0, 5]:
-                        for lon_sur in [-5, 0, 5]:
-                            key = (int(latidx + lat_sur), int(lonidx + lon_sur))
-                            if key in lijst:
-                                # Get cell-level median as fallback
-                                try:
-                                    cell_median = np.nanmedian(
-                                        MPI[latidx + lat_sur][lonidx + lon_sur]
-                                    )
-                                except Exception:
-                                    cell_median = np.nan
+    def predict_deterministic(self, frame):
+        x = self._raw(frame, self.d_)
+        return self.intercept_ + ((x - self.mu_) / self.scale_) @ self.beta_
 
-                                chunk = df_data1[
-                                    (df_data1["latbin"] == latidx + lat_sur)
-                                    & (df_data1["lonbin"] == lonidx + lon_sur)
-                                ].copy()
-                                if len(chunk) > 0:
-                                    # Point-level PI: each obs gets PI from
-                                    # its phase's field at its (lat, lon)
-                                    pi_vals = np.full(len(chunk), np.nan)
-                                    for _k in range(len(chunk)):
-                                        _olat = float(chunk.iloc[_k]["Latitude"])
-                                        _olon = float(chunk.iloc[_k]["Longitude"])
-                                        _oph = (
-                                            int(chunk.iloc[_k]["Phase"])
-                                            if "Phase" in chunk.columns
-                                            else 1
-                                        )
-                                        _ph_str = _phase_int_to_str.get(_oph)
-                                        _pi_fld = _pi_fields_month.get(
-                                            _ph_str, _pi_fields_month.get(None)
-                                        )
-                                        if _pi_fld is not None:
-                                            _li = int(round((90.0 - _olat) / 0.25))
-                                            _lo = (
-                                                int(round((_olon % 360.0) / 0.25))
-                                                % 1440
-                                            )
-                                            if (
-                                                0 <= _li < _pi_fld.shape[0]
-                                                and 0 <= _lo < _pi_fld.shape[1]
-                                            ):
-                                                _v = float(_pi_fld[_li, _lo])
-                                                if np.isfinite(_v) and _v > 0:
-                                                    pi_vals[_k] = _v
-                                    # Fill remaining NaNs with cell median
-                                    if np.isfinite(cell_median) and cell_median > 0:
-                                        _nan_mask = ~np.isfinite(pi_vals) | (
-                                            pi_vals <= 0
-                                        )
-                                        pi_vals[_nan_mask] = cell_median
-                                    chunk["MPI"] = pi_vals
-                                    chunk = chunk[
-                                        chunk["MPI"].notna() & (chunk["MPI"] > 0)
-                                    ]
-                                    if len(chunk) > 0:
-                                        subset.append(chunk)
-                    if len(subset) == 0:
-                        continue
-                    sub = pd.concat(subset, ignore_index=True)
-                    if len(sub) > 9:
-                        presmpi = np.maximum(
-                            0.0, sub["Pressure"].values - sub["MPI"].values
-                        )
-                        try:
-                            # H1 FIX: use basin_lambda from CV (or fixed value)
-                            theta, pred, resid, mu, std_neg, std_pos = (
-                                _fit_pressure_model_siena(
-                                    sub["DP0"].values,
-                                    presmpi,
-                                    sub["VWS"].values,
-                                    sub["RH600"].values,
-                                    sub["I_EN"].values,
-                                    sub["I_LN"].values,
-                                    sub["DP1"].values,
-                                    lambda_phase=basin_lambda,
-                                )
-                            )
-                            a, b, c, d, c_vws, c_rh, c_en, c_ln = theta
-                            if abs(mu) < 2 and c > 0 and d >= 0:
-                                matrices["mean"][i_ind, j_ind] = mu
-                                matrices["std_neg"][i_ind, j_ind] = std_neg
-                                matrices["std_pos"][i_ind, j_ind] = std_pos
-                                matrices["c0"][i_ind, j_ind] = a
-                                matrices["c1"][i_ind, j_ind] = b
-                                matrices["c2"][i_ind, j_ind] = c
-                                matrices["c3"][i_ind, j_ind] = d
-                                matrices["cvws"][i_ind, j_ind] = c_vws
-                                matrices["crh"][i_ind, j_ind] = c_rh
-                                matrices["cen"][i_ind, j_ind] = c_en
-                                matrices["cln"][i_ind, j_ind] = c_ln
-                        except RuntimeError:
-                            failed += 1
-            print(str(failed) + " fields could not be fit directly")
-            print("Filling succeeded")
+    def predict_step(self, previous_dp, pressure, pi, vws, rh600):
+        """Scalar prediction without creating a DataFrame at every 3h step."""
+        x = np.array(
+            [
+                previous_dp,
+                np.exp(-self.d_ * max(0.0, pressure - pi)),
+                vws,
+                rh600,
+            ],
+            dtype=float,
+        )
+        if not np.isfinite(x).all():
+            raise ValueError("Nonfinite input to M0 pressure model")
+        return float(self.intercept_ + ((x - self.mu_) / self.scale_) @ self.beta_)
 
-            Xdim, Ydim = matrices["mean"].shape
-            neighbors = lambda x, y: [
-                (x2, y2)
-                for (x2, y2) in [
-                    (x, y - 1),
-                    (x, y + 1),
-                    (x + 1, y),
-                    (x - 1, y),
-                    (x - 1, y - 1),
-                    (x - 1, y + 1),
-                    (x + 1, y - 1),
-                    (x + 1, y + 1),
-                ]
-                if (
-                    -1 < x < Xdim
-                    and -1 < y < Ydim
-                    and (x != x2 or y != y2)
-                    and (0 <= x2 < Xdim)
-                    and (0 <= y2 < Ydim)
-                )
-            ]
+    def fit_residuals(self, frame):
+        e = np.asarray(frame["DP1"], dtype=float) - self.predict_deterministic(frame)
+        previous, current = _pressure_residual_pairs(frame, e)
+        if len(previous) < 100:
+            raise ValueError(
+                f"Insufficient consecutive 3h residual pairs: {len(previous)}"
+            )
+        denom = float(previous @ previous)
+        if denom < 1e-12:
+            raise ValueError(
+                "Cannot estimate AR coefficient from zero-variance residuals"
+            )
+        self.rho = float(np.clip((previous @ current) / denom, -0.95, 0.95))
+        innovations = current - self.rho * previous
+        sd = max(float(np.std(innovations)), 0.01)
 
-            for name in [
-                "mean",
-                "std_neg",
-                "std_pos",
-                "c0",
-                "c1",
-                "c2",
-                "c3",
-                "cvws",
-                "crh",
-                "cen",
-                "cln",
-            ]:
-                matrix = matrices[name]
-                var = 100
-                while var != 0:
-                    shadowmatrix = np.zeros((Xdim, Ydim))
-                    zeroeslist = [
-                        [i1, j1]
-                        for i1, x in enumerate(matrix)
-                        for j1, y in enumerate(x)
-                        if y == -100
-                    ]
-                    var = len(zeroeslist)
-                    for [i1, j1] in zeroeslist:
-                        for i0, j0 in neighbors(i1, j1):
-                            if matrix[i0, j0] != -100 and shadowmatrix[i0, j0] == 0:
-                                matrix[i1, j1] = matrix[i0, j0]
-                                shadowmatrix[i1, j1] = 1
-                                break
-                matrices[name] = matrix
+        def nll(u):
+            nu = 2.05 + np.exp(u[0])
+            scale = np.exp(u[1])
+            return -float(
+                np.mean(stats.t.logpdf(innovations, df=nu, loc=0.0, scale=scale))
+            )
 
-            Xmpi, Ympi = matrix_mpi.shape
-            var = 100
-            while var != 0:
-                shadowmatrix = np.zeros((Xmpi, Ympi))
-                zeroeslist = [
-                    [i1, j1]
-                    for i1, x in enumerate(matrix_mpi)
-                    for j1, y in enumerate(x)
-                    if not np.isfinite(y)
-                ]
-                var = len(zeroeslist)
-                for [i1, j1] in zeroeslist:
-                    neigh = [
-                        (x2, y2)
-                        for (x2, y2) in [
-                            (i1, j1 - 1),
-                            (i1, j1 + 1),
-                            (i1 + 1, j1),
-                            (i1 - 1, j1),
-                            (i1 - 1, j1 - 1),
-                            (i1 - 1, j1 + 1),
-                            (i1 + 1, j1 - 1),
-                            (i1 + 1, j1 + 1),
-                        ]
-                        if (0 <= x2 < Xmpi and 0 <= y2 < Ympi)
-                    ]
-                    for i0, j0 in neigh:
-                        if (
-                            np.isfinite(matrix_mpi[i0, j0])
-                            and shadowmatrix[i0, j0] == 0
-                        ):
-                            matrix_mpi[i1, j1] = matrix_mpi[i0, j0]
-                            shadowmatrix[i1, j1] = 1
-                            break
+        result = minimize(
+            nll,
+            [np.log(6.0), np.log(sd)],
+            method="L-BFGS-B",
+            bounds=[(-4, np.log(120)), (np.log(sd / 30), np.log(sd * 30))],
+        )
+        if not result.success:
+            raise RuntimeError(f"Student-t fit failed: {result.message}")
+        self.residuals_df = float(2.05 + np.exp(result.x[0]))
+        self.residuals_scale = float(np.exp(result.x[1]))
+        self.n_residual_pairs_ = int(len(previous))
+        return self
 
-            for i0 in range(0, matrix_mpi.shape[0]):
-                for j0 in range(0, matrix_mpi.shape[1]):
-                    coeflist[idx][m_coef].append(
-                        [
-                            matrices["c0"][i0, j0],
-                            matrices["c1"][i0, j0],
-                            matrices["c2"][i0, j0],
-                            matrices["c3"][i0, j0],
-                            matrices["mean"][i0, j0],
-                            matrices["std_neg"][i0, j0],
-                            matrices["std_pos"][i0, j0],
-                            matrix_mpi[i0, j0],
-                            matrices["cvws"][i0, j0],
-                            matrices["crh"][i0, j0],
-                            matrices["cen"][i0, j0],
-                            matrices["cln"][i0, j0],
-                        ]
-                    )
+    def sample_residual(self, rng, previous=None):
+        """Draw residual; each cyclone owns its own previous residual state.
 
-        np.save(os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy"), coeflist)
+        previous=None initializes approximately from the stationary AR(1)
+        distribution. Pass the same Generator instance through the storm.
+        """
+        if not hasattr(self, "rho"):
+            raise RuntimeError("Call fit_residuals before sampling")
+        if previous is None:
+            shocks = self.residuals_scale * rng.standard_t(self.residuals_df, size=100)
+            return float(np.dot(shocks, self.rho ** np.arange(99, -1, -1)))
+        return float(
+            self.rho * previous
+            + self.residuals_scale * rng.standard_t(self.residuals_df)
+        )
 
-    # Save lambda report for paper
-    np.save(os.path.join(__location__, "PRESSURE_LAMBDA_REPORT.npy"), lambda_report)
-    print("Pressure lambda report saved to PRESSURE_LAMBDA_REPORT.npy")
+    def save(self, path):
+        if not hasattr(self, "rho"):
+            raise RuntimeError(
+                "Fit both deterministic and residual models before saving"
+            )
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(self, path)
+
+    @classmethod
+    def load(cls, path):
+        model = joblib.load(path)  # load only your own trusted model files
+        if not isinstance(model, cls) or model.schema_version != cls.schema_version:
+            raise ValueError("Incompatible pressure model schema")
+        if model.cadence_hours != 3.0:
+            raise ValueError("M0 simulator requires a 3-hour pressure model")
+        if not hasattr(model, "rho"):
+            raise ValueError("Pressure model missing fitted AR(1) parameters")
+        return model
 
 
+def pressure_coefficient(idx_basin, *, data_file=None, model_dir=None):
+    """Fit one M0 + AR(1) Student-t model per selected basin.
 
-
-
-
-
-
-
-
-# LANDFALL DECAY MODEL 
-import numpy as np
-import pandas as pd
-from functools import lru_cache
-from pyproj import CRS, Transformer
-from shapely.geometry import Point
-from shapely import polygons, intersection, area
-
-
-def _cell_edges(values):
-    values = np.asarray(values, dtype=float)
-    edges = np.empty(len(values) + 1)
-    edges[1:-1] = (values[1:] + values[:-1]) / 2
-    edges[0] = values[0] - (values[1] - values[0]) / 2
-    edges[-1] = values[-1] + (values[-1] - values[-2]) / 2
-    return edges
-
-
-def _nearest_index(grid, x):
-    i = np.searchsorted(grid, x)
-    lo = np.clip(i - 1, 0, len(grid) - 1)
-    hi = np.clip(i, 0, len(grid) - 1)
-    return np.where(
-        np.abs(grid[lo] - x) <= np.abs(grid[hi] - x),
-        lo,
-        hi,
-    )
-
-
-def _nearest_lon_index(grid, x):
-    x = np.mod(x, 360.0)
-    i = np.searchsorted(grid, x)
-    lo = (i - 1) % len(grid)
-    hi = i % len(grid)
-
-    dlo = np.abs((x - grid[lo] + 180) % 360 - 180)
-    dhi = np.abs((x - grid[hi] + 180) % 360 - 180)
-
-    return np.where(dlo <= dhi, lo, hi)
-
-
-def make_land_fraction(
-    land_mask,
-    soil,
-    radius_km=100,
-    min_soil_coverage=0.7,
-):
+    Uses only oceanic TS episode rows from TC_PRESSURE_OBSERVATIONS.npz.
+    This dataset currently contains 3-hour *interpolated* pressure values;
+    it is NOT equivalent to native 6-hour WMO pressure observations.
     """
-    Compute effective land fraction and land-weighted soil means.
-
-    land_mask: DataArray with latitude, longitude
-    soil: Dataset with stl1, swvl1 and valid_time
-
-    Returns a callable:
-        sample(lat, lon, time) -> dict
-    """
-
-    # Fine-resolution land mask
-    mask = (
-        land_mask.assign_coords(longitude=land_mask.longitude % 360)
-        .sortby("longitude")
-        .sortby("latitude")
-        .transpose("latitude", "longitude")
+    data_file = Path(data_file) if data_file else PRESSURE_OBSERVATIONS_PATH
+    model_dir = Path(model_dir) if model_dir else PRESSURE_MODEL_DIR
+    if not data_file.exists():
+        raise FileNotFoundError(
+            f"Build oceanic pressure observations first: {data_file}"
+        )
+    with np.load(data_file, allow_pickle=False) as npz:
+        frame = pd.DataFrame({key: npz[key] for key in npz.files})
+    required = (
+        "DP0",
+        "DP1",
+        "Pressure",
+        "PI",
+        "VWS",
+        "RH600",
+        "MSLP",
+        "basin_idx",
+        "storm_id",
+        "time_days",
+        "dt_before_h",
+        "dt_after_h",
     )
-
-    # Coarser monthly soil dataset
-    soil = (
-        soil.assign_coords(longitude=soil.longitude % 360)
-        .sortby("longitude")
-        .sortby("latitude")
+    missing = sorted(set(required) - set(frame.columns))
+    if missing:
+        raise ValueError(f"Missing pressure observations columns: {missing}")
+    numeric = (
+        "DP0",
+        "DP1",
+        "Pressure",
+        "PI",
+        "VWS",
+        "RH600",
+        "MSLP",
+        "time_days",
+        "dt_before_h",
+        "dt_after_h",
     )
-
-    mlats = mask.latitude.values
-    mlons = mask.longitude.values
-    lsm = mask.values
-
-    lat_edges = _cell_edges(mlats)
-    lon_edges = _cell_edges(mlons)
-
-    slats = soil.latitude.values
-    slons = soil.longitude.values
-
-    radius_m = radius_km * 1000.0
-
-    # Cache only a few monthly soil maps
-    @lru_cache(maxsize=3)
-    def monthly_soil(month):
-        return soil[["stl1", "swvl1"]].sel(valid_time=month).load()
-
-    def sample(lat0, lon0, when):
-
-        lat0 = float(lat0)
-        lon0 = float(lon0) % 360
-
-        # Candidate fine-resolution grid cells
-        dlat = radius_km / 110 + np.diff(lat_edges).max()
-
-        dlon = min(
-            180.0,
-            dlat / max(0.05, np.cos(np.radians(lat0))),
+    valid = np.isfinite(frame[list(numeric)].to_numpy(float)).all(axis=1)
+    valid &= (frame["Pressure"] > 0) & (frame["PI"] > 0) & (frame["MSLP"] > 0)
+    valid &= np.isclose(frame["dt_before_h"], 3.0, atol=0.06, rtol=0)
+    valid &= np.isclose(frame["dt_after_h"], 3.0, atol=0.06, rtol=0)
+    if "on_land" in frame.columns:
+        valid &= ~frame["on_land"].astype(bool)
+    if "episode_id" in frame.columns:
+        valid &= frame["episode_id"] >= 0
+    frame = frame.loc[valid].copy()
+    report = {}
+    for basin_idx in idx_basin:
+        basin_idx = int(basin_idx)
+        subset = frame.loc[frame.basin_idx == basin_idx].copy()
+        if len(subset) < 150:
+            raise ValueError(
+                f"Insufficient {BASIN_NAME[basin_idx]} training rows: {len(subset)}"
+            )
+        model = PressureModel().fit_deterministic(subset).fit_residuals(subset)
+        out = model_dir / f"{BASIN_NAME[basin_idx]}_pressure_model.joblib"
+        model.save(out)
+        report[BASIN_NAME[basin_idx]] = dict(
+            rows=len(subset),
+            d=float(model.d_),
+            rho=float(model.rho),
+            t_df=float(model.residuals_df),
+            t_scale=float(model.residuals_scale),
+            pairs=model.n_residual_pairs_,
+            train_mse=float(model.train_mse_),
+            file=str(out),
         )
-
-        ilat = np.flatnonzero(
-            (lat_edges[:-1] <= lat0 + dlat) & (lat_edges[1:] >= lat0 - dlat)
-        )
-
-        lon_diff = (mlons - lon0 + 180) % 360 - 180
-
-        ilon = np.flatnonzero(np.abs(lon_diff) <= dlon + np.diff(lon_edges).max())
-
-        empty = {
-            "land_fraction": np.nan,
-            "stl1": np.nan,
-            "swvl1": np.nan,
-            "soil_coverage": 0.0,
-        }
-
-        if not len(ilat) or not len(ilon):
-            return empty.copy()
-
-        ii, jj = np.meshgrid(ilat, ilon, indexing="ij")
-        ii, jj = ii.ravel(), jj.ravel()
-
-        # Longitude unwrapping around storm center
-        local_lons = lon0 + (mlons[jj] - lon0 + 180) % 360 - 180
-        shift = local_lons - mlons[jj]
-
-        x0 = lon_edges[jj] + shift
-        x1 = lon_edges[jj + 1] + shift
-        y0 = lat_edges[ii]
-        y1 = lat_edges[ii + 1]
-
-        corner_lons = np.column_stack([x0, x1, x1, x0, x0])
-        corner_lats = np.column_stack([y0, y0, y1, y1, y0])
-
-        # Local equal-area projection
-        proj = CRS.from_proj4(
-            f"+proj=laea +lat_0={lat0} +lon_0={lon0} +datum=WGS84 +units=m"
-        )
-
-        transformer = Transformer.from_crs(
-            "EPSG:4326",
-            proj,
-            always_xy=True,
-        )
-
-        xx, yy = transformer.transform(corner_lons, corner_lats)
-
-        # Vectorized Shapely cell/disc intersections
-        cells = polygons(np.stack([xx, yy], axis=-1))
-
-        disc = Point(0, 0).buffer(radius_m, quad_segs=48)
-
-        areas = area(intersection(cells, disc))
-
-        # Fine-resolution land area weights
-        valid_mask = np.isfinite(lsm[ii, jj])
-
-        covered_area = areas[valid_mask].sum()
-
-        if covered_area < 0.99 * disc.area:
-            return empty.copy()
-
-        land_weights = areas * np.clip(lsm[ii, jj], 0, 1)
-        land_weights[~valid_mask] = 0
-
-        total_land_area = land_weights.sum()
-
-        land_fraction = total_land_area / covered_area
-
-        # No soil can be sampled if the disc has no land
-        if total_land_area <= 0:
-            return {
-                "land_fraction": float(land_fraction),
-                "stl1": np.nan,
-                "swvl1": np.nan,
-                "soil_coverage": 0.0,
-            }
-
-        # Load corresponding monthly soil map
-        month = pd.Timestamp(when).to_period("M").strftime("%Y-%m-01")
-
-        soil_month = monthly_soil(month)
-
-        # Map fine cells to nearest ERA5 soil cells
-        si = _nearest_index(slats, mlats[ii])
-        sj = _nearest_lon_index(slons, mlons[jj])
-
-        temp = soil_month["stl1"].values[si, sj]
-        moisture = soil_month["swvl1"].values[si, sj]
-
-        valid = np.isfinite(temp) & np.isfinite(moisture)
-
-        soil_coverage = land_weights[valid].sum() / total_land_area
-
-        if soil_coverage < min_soil_coverage:
-            mean_temp = np.nan
-            mean_moisture = np.nan
-        else:
-            weights = land_weights[valid]
-
-            mean_temp = np.average(temp[valid], weights=weights)
-            mean_moisture = np.average(moisture[valid], weights=weights)
-
-        return {
-            "land_fraction": float(land_fraction),
-            "stl1": float(mean_temp),
-            "swvl1": float(mean_moisture),
-            "soil_coverage": float(soil_coverage),
-        }
-
-    return sample
-
-
-def fit_decay_landfall(idx_basin : list[int]):
-    """Return a function"""
-
-
+        print(f"M0 {BASIN_NAME[basin_idx]}: {report[BASIN_NAME[basin_idx]]}")
+    return report

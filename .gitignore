@@ -1,0 +1,21 @@
+#Weather files
+*.nc
+
+#Static files
+*.shp
+*.npz
+land_*
+
+
+#Processed weather files
+*.npy
+*.txt
+*.json
+
+#Validation and test files
+*.png
+*.csv
+*.parquet
+
+#Cache files
+*.pyc

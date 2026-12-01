@@ -29,7 +29,47 @@ __location__ = os.path.realpath(os.getcwd())
 dir_path = __location__
 
 
-def _run_single_job_historical(job, years_per_loop, use_yearly=True, outdir=None):
+def _write_scenario_sidecars(outpath, scenario_records):
+    """Save scenarios even when no storms formed; never change 15 base columns."""
+    import json
+
+    schema = [
+        "synthetic_year_local",
+        "genesis_month",
+        "storm_number",
+        "track_step",
+        "basin_index",
+        "latitude",
+        "longitude",
+        "pressure_hpa",
+        "wind_ms",
+        "rmax",
+        "category",
+        "landfall_flag",
+        "distance_to_coast",
+        "penv_hpa",
+        "environment_month_source_year",
+        "global_scenario_id",
+        "historical_environment_season",
+        "forecast_base_year",
+        "ensemble_member",
+        "future_historical_season",
+    ]
+    with open(outpath + ".columns.json", "w") as f:
+        json.dump(schema, f, indent=2)
+    with open(outpath + ".scenarios.jsonl", "w") as f:
+        for record in scenario_records:
+            f.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def _run_single_job_historical(
+    job,
+    years_per_loop,
+    use_yearly=True,
+    outdir=None,
+    valid_seasons=None,
+    global_seed=2026,
+):
     """
     Worker function: generates one loop of synthetic storms.
     Called in a separate process -- must import everything locally
@@ -50,6 +90,16 @@ def _run_single_job_historical(job, years_per_loop, use_yearly=True, outdir=None
     from CODE.SAMPLE_TC_MOVEMENT import TC_movement
     from CODE.SAMPLE_TC_PRESSURE import TC_pressure
     from CODE.siena_utils import load_env_pool, draw_env_years_for_season
+    from CODE.season_scenarios import (
+        ContinuationContext,
+        climate_rng,
+        storm_seed,
+        scenario_id,
+        coherent_env_years,
+        select_continuation_season,
+        build_forecast_mapping,
+        scenario_provenance,
+    )
 
     # ---- Load year pool (tiny JSON, fast) ----
     env_pool = None
@@ -80,29 +130,94 @@ def _run_single_job_historical(job, years_per_loop, use_yearly=True, outdir=None
     t0 = time.time()
 
     TC_data = []
-    for year in range(years_per_loop):
-        # ── ORIGINAL MODE ──
-        storms_per_year, genesis_month, lat0, lat1, lon0, lon1 = Basins_WMO(
-            basin, phase=phase
-        )
+    scenario_records = []
+    genesis_mode = _input[-1]
+    if genesis_mode == "GLM":
+        from CODE.SAMPLE_GENESIS_GLM import GenesisGLMSampler
 
-        # ── Draw historical years per month for this simulated year ──
-        env_years = None
-        if env_pool is not None:
-            env_years = draw_env_years_for_season(env_pool, phase, active_months)
+        glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=__location__)
+        missing_downstream = set(glm_sampler.months) - set(active_months)
+        if missing_downstream:
+            raise ValueError(
+                f"{basin} GLM can generate months {sorted(missing_downstream)} "
+                "not configured for legacy track/pressure coefficients in input.dat. "
+                "Fit downstream coefficients for these months; do not silently drop genesis."
+            )
+        active_months = glm_sampler.months
+
+    # Look up actual monthly phases to keep downstream pressure/track ENSO terms
+    # aligned with the ERA5 atmosphere instead of imposing a separate phase.
+    phase_lookup = {}
+    if genesis_mode == "GLM":
+        import pandas as pd
+
+        df_phase = pd.read_csv(os.path.join(__location__, "climate_index.csv"))
+        phase_lookup = {
+            (int(r.year), int(r.month)): str(r.phase) for r in df_phase.itertuples()
+        }
+        if not valid_seasons:
+            raise ValueError("GLM needs common valid_seasons supplied by main()")
+
+    for year in range(years_per_loop):
+        global_id = scenario_id(loop_idx, year, years_per_loop)
+        if genesis_mode == "GLM":
+            # Recompute the SAME historical season in every basin worker, but
+            # keep storm-count and track draws independent between basins.
+            season = select_continuation_season(
+                valid_seasons,
+                ContinuationContext(),
+                climate_rng(global_seed, global_id),
+                method="uniform",
+            )
+            env_years = coherent_env_years(season, basin, range(1, 13))
+            month_phases = {m: phase_lookup[(env_years[m], m)] for m in active_months}
+            seed = storm_seed(global_seed, global_id, basin)
+            np.random.seed(seed)
+            random.seed(seed)
+            raw_indices = glm_sampler.index_values_for_scenario(env_years)
+            genesis_month, lon_genesis_list, lat_genesis_list = (
+                glm_sampler.sample_season(env_years=env_years, raw_indices=raw_indices)
+            )
+            storms_per_year = len(genesis_month)
+            record = scenario_provenance(
+                scenario=global_id,
+                basin=basin,
+                env_years=env_years,
+                source_types={m: "historical" for m in env_years},
+                environment_season=season,
+            )
+            record["glm_raw_indices"] = {
+                str(k): float(v) for k, v in raw_indices.items()
+            }
+            scenario_records.append(record)
+        else:
+            env_years = (
+                draw_env_years_for_season(env_pool, phase, active_months)
+                if env_pool is not None
+                else None
+            )
+            month_phases = None
+            storms_per_year, genesis_month, *_ = Basins_WMO(basin, phase=phase)
+            if storms_per_year > 0:
+                lon_genesis_list, lat_genesis_list = Startingpoint(
+                    storms_per_year,
+                    genesis_month,
+                    basin,
+                    phase=phase,
+                    env_years=env_years,
+                )
 
         if storms_per_year > 0:
-            lon_genesis_list, lat_genesis_list = Startingpoint(
-                storms_per_year, genesis_month, basin, phase=phase, env_years=env_years
-            )
             latlist, lonlist, landfalllist = TC_movement(
                 lon_genesis_list,
                 lat_genesis_list,
                 basin,
                 phase=phase,
                 monthlist=genesis_month,
+                month_phases=month_phases,
                 env_years=env_years,
             )
+            before = len(TC_data)
             TC_data = TC_pressure(
                 basin,
                 latlist,
@@ -113,8 +228,13 @@ def _run_single_job_historical(job, years_per_loop, use_yearly=True, outdir=None
                 genesis_month,
                 TC_data,
                 phase=phase,
+                month_phases=month_phases,
                 env_years=env_years,
             )
+            if genesis_mode == "GLM":
+                # Five appended numeric columns; original 15 remain unchanged.
+                for row in TC_data[before:]:
+                    row.extend([global_id, season, -1, -1, -1])
 
     TC_data = np.array(TC_data)
     # ── Output filename includes forecast tag ──
@@ -126,6 +246,8 @@ def _run_single_job_historical(job, years_per_loop, use_yearly=True, outdir=None
     if len(TC_data) > 0:
         TC_data = np.nan_to_num(TC_data, nan=0.0)
         np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
+    if genesis_mode == "GLM":
+        _write_scenario_sidecars(outpath, scenario_records)
 
     elapsed = time.time() - t0
     n_storms = len(np.unique(TC_data[:, 2])) if len(TC_data) > 0 else 0
@@ -141,6 +263,8 @@ def _run_single_job_forecast(
     years_per_loop,
     use_yearly=True,
     outdir=None,
+    valid_seasons=None,
+    global_seed=2026,
 ):
     """
     Worker function: generates one loop of synthetic storms.
@@ -163,6 +287,16 @@ def _run_single_job_forecast(
     from CODE.SAMPLE_TC_MOVEMENT import TC_movement
     from CODE.SAMPLE_TC_PRESSURE import TC_pressure
     from CODE.siena_utils import load_env_pool, draw_env_years_for_season
+    from CODE.season_scenarios import (
+        ContinuationContext,
+        climate_rng,
+        storm_seed,
+        scenario_id,
+        coherent_env_years,
+        select_continuation_season,
+        build_forecast_mapping,
+        scenario_provenance,
+    )
     from FORECAST.forecast_config import (
         load_forecast_config,
         build_forecast_env_years,
@@ -193,15 +327,32 @@ def _run_single_job_forecast(
     month_phases = get_month_phases(forecast_cfg, active_months)
     member_num = forecast_cfg.get("ensemble_member", 0)
 
-    # Load phase-specific genesis parameters
-    poisson_phase_rate = np.load(
-        os.path.join(__location__, "POISSON_GENESIS_PARAMETERS_PHASE.npy"),
-        allow_pickle=True,
-    ).item()
-    genesis_months_phase = np.load(
-        os.path.join(__location__, "GENESIS_MONTHS_PHASE.npy"),
-        allow_pickle=True,
-    ).item()
+    genesis_mode = _input[-1]
+    if genesis_mode == "GLM":
+        from CODE.SAMPLE_GENESIS_GLM import GenesisGLMSampler
+
+        glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=__location__)
+        missing_downstream = set(glm_sampler.months) - set(active_months)
+        if missing_downstream:
+            raise ValueError(
+                f"{basin} GLM can generate months {sorted(missing_downstream)} "
+                "not configured for legacy track/pressure coefficients in input.dat. "
+                "Fit downstream coefficients for these months; do not silently drop genesis."
+            )
+        active_months = glm_sampler.months
+        # Recompute phase mapping using the fitted GLM's month set.
+        month_phases = get_month_phases(forecast_cfg, active_months)
+        # Time-aware month sources are constructed after selecting the scenario:
+        # SP March 2027 must NOT be treated as observed March 2026.
+    else:
+        poisson_phase_rate = np.load(
+            os.path.join(__location__, "POISSON_GENESIS_PARAMETERS_PHASE.npy"),
+            allow_pickle=True,
+        ).item()
+        genesis_months_phase = np.load(
+            os.path.join(__location__, "GENESIS_MONTHS_PHASE.npy"),
+            allow_pickle=True,
+        ).item()
 
     pid = os.getpid()
     print(
@@ -211,42 +362,104 @@ def _run_single_job_forecast(
     t0 = time.time()
     print(active_months)
 
-    TC_data = []
-    for year in range(years_per_loop):
-        # ── FORECAST MODE ──
-        # Blended genesis: single Poisson + multinomial across months
-        storms_per_year, genesis_month, lat0, lat1, lon0, lon1 = Basins_WMO_forecast(
-            basin,
-            month_phases,
-            poisson_phase_rate=poisson_phase_rate,
-            genesis_months_phase=genesis_months_phase,
-            active_months=active_months,
-        )
+    phase_lookup = {}
+    if genesis_mode == "GLM":
+        import pandas as pd
 
-        # Build env_years from forecast config
-        # "historical" months get a fresh resample each synthetic year
-        env_years = build_forecast_env_years(
-            forecast_cfg, env_pool or {}, active_months
-        )
+        df_phase = pd.read_csv(os.path.join(__location__, "climate_index.csv"))
+        phase_lookup = {
+            (int(r.year), int(r.month)): str(r.phase) for r in df_phase.itertuples()
+        }
+        if not valid_seasons:
+            raise ValueError("GLM needs common valid_seasons supplied by main()")
+
+    TC_data = []
+    scenario_records = []
+    for year in range(years_per_loop):
+        global_id = scenario_id(loop_idx, year, years_per_loop)
+        if genesis_mode == "GLM":
+            selected_tail = select_continuation_season(
+                valid_seasons,
+                ContinuationContext(
+                    member_id=int(member_num), init_date=str(forecast_cfg["init_date"])
+                ),
+                climate_rng(global_seed, global_id, int(member_num)),
+                method="uniform",
+            )
+            # Include non-genesis months so JASO/EIO/OND can be reconstructed
+            # from all source months in a subsequent index-aggregation step.
+            env_years, month_sources = build_forecast_mapping(
+                forecast_cfg, basin, range(1, 13), selected_tail
+            )
+            future_active_months = [
+                m for m in active_months if month_sources[m] != "observed"
+            ]
+            month_phases_effective = dict(month_phases)
+            for m in active_months:
+                if month_sources[m] == "historical":
+                    month_phases_effective[m] = phase_lookup[(env_years[m], m)]
+            seed = storm_seed(global_seed, global_id, basin, int(member_num))
+            np.random.seed(seed)
+            random.seed(seed)
+            raw_indices = glm_sampler.index_values_for_scenario(
+                env_years, months=future_active_months
+            )
+            genesis_month, lon_genesis_list, lat_genesis_list = (
+                glm_sampler.sample_season(
+                    env_years=env_years,
+                    forecast_cfg=forecast_cfg,
+                    months=future_active_months,
+                    raw_indices=raw_indices,
+                )
+            )
+            storms_per_year = len(genesis_month)
+            record = scenario_provenance(
+                scenario=global_id,
+                basin=basin,
+                env_years=env_years,
+                source_types=month_sources,
+                environment_season=None,
+                continuation_season=selected_tail,
+                member=int(member_num),
+                base_year=int(forecast_cfg["base_year"]),
+            )
+            record["glm_raw_indices"] = {
+                str(k): float(v) for k, v in raw_indices.items()
+            }
+            scenario_records.append(record)
+        else:
+            env_years = build_forecast_env_years(
+                forecast_cfg, env_pool or {}, active_months
+            )
+            month_phases_effective = month_phases
+            storms_per_year, genesis_month, *_ = Basins_WMO_forecast(
+                basin,
+                month_phases,
+                poisson_phase_rate=poisson_phase_rate,
+                genesis_months_phase=genesis_months_phase,
+                active_months=active_months,
+            )
+            if storms_per_year > 0:
+                lon_genesis_list, lat_genesis_list = Startingpoint(
+                    storms_per_year,
+                    genesis_month,
+                    basin,
+                    phase=phase,
+                    month_phases=month_phases,
+                    env_years=env_years,
+                )
 
         if storms_per_year > 0:
-            lon_genesis_list, lat_genesis_list = Startingpoint(
-                storms_per_year,
-                genesis_month,
-                basin,
-                phase=phase,
-                month_phases=month_phases,
-                env_years=env_years,
-            )
             latlist, lonlist, landfalllist = TC_movement(
                 lon_genesis_list,
                 lat_genesis_list,
                 basin,
                 phase=phase,
                 monthlist=genesis_month,
-                month_phases=month_phases,
+                month_phases=month_phases_effective,
                 env_years=env_years,
             )
+            before = len(TC_data)
             TC_data = TC_pressure(
                 basin,
                 latlist,
@@ -257,9 +470,20 @@ def _run_single_job_forecast(
                 genesis_month,
                 TC_data,
                 phase=phase,
-                month_phases=month_phases,
+                month_phases=month_phases_effective,
                 env_years=env_years,
             )
+            if genesis_mode == "GLM":
+                for row in TC_data[before:]:
+                    row.extend(
+                        [
+                            global_id,
+                            -1,
+                            int(forecast_cfg["base_year"]),
+                            int(member_num),
+                            selected_tail,
+                        ]
+                    )
 
     TC_data = np.array(TC_data)
     # ── Output filename includes forecast tag ──
@@ -274,6 +498,8 @@ def _run_single_job_forecast(
     if len(TC_data) > 0:
         TC_data = np.nan_to_num(TC_data, nan=0.0)
         np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
+    if genesis_mode == "GLM":
+        _write_scenario_sidecars(outpath, scenario_records)
 
     elapsed = time.time() - t0
     n_storms = len(np.unique(TC_data[:, 2])) if len(TC_data) > 0 else 0
@@ -334,15 +560,79 @@ def main():
         "ignored (phases come from each config's month_phases).",
     )
 
+    parser.add_argument(
+        "--historical-season-range",
+        type=int,
+        nargs=2,
+        metavar=("START", "END"),
+        help="Inclusive basin season-year candidates, e.g. 2010 2020; "
+        "the SP 2020 season extends into calendar 2021.",
+    )
+    parser.add_argument(
+        "--historical-season-list",
+        type=int,
+        nargs="+",
+        help="Optional explicit historical season years (e.g. ENSO-selected years).",
+    )
+    parser.add_argument(
+        "--global-seed",
+        type=int,
+        default=2026,
+        help="Stable seed shared for climate scenarios, not storm random streams.",
+    )
     args = parser.parse_args()
+
+    # GLM: one climate-conditioned catalogue, not three separately phase-
+    # conditioned catalogues. An explicit season-year list can restrict ENSO.
+    import CODE.import_data as import_data
+
+    _input = import_data.input_data("input.dat")
+    genesis_mode = _input[-1]
+    valid_seasons = None
+    if genesis_mode == "GLM":
+        if args.no_yearly:
+            parser.error("GLM requires --yearly historical/forecast fields")
+        if args.phase not in ("ALL",):
+            parser.error(
+                "GLM does not use --phase; restrict historical years "
+                "using --historical-season-list instead"
+            )
+        from CODE.genesis_dataset import ACTIVE_MONTHS
+        from CODE.season_scenarios import candidate_years_from_files
+
+        lo, hi = args.historical_season_range or _input[0]
+        if args.historical_season_list:
+            candidates = sorted(set(args.historical_season_list))
+            # Narrow to candidate labels; do not 'compress' sparse candidate years.
+            all_available = candidate_years_from_files(
+                __location__,
+                {b: ACTIVE_MONTHS[b] for b in args.basins},
+                min(candidates),
+                max(candidates),
+                require_monthly_components=True,
+            )
+            valid_seasons = sorted(set(candidates) & set(all_available))
+            missing = sorted(set(candidates) - set(valid_seasons))
+            if missing:
+                raise ValueError(
+                    f"Requested candidate seasons missing atmospheric fields: {missing}"
+                )
+        else:
+            valid_seasons = candidate_years_from_files(
+                __location__,
+                {b: ACTIVE_MONTHS[b] for b in args.basins},
+                lo,
+                hi,
+                require_monthly_components=True,
+            )
+        print(f"GLM common historical season pool: {valid_seasons}")
 
     # ── Forecast mode: override phase handling ──
     forecast_mode = args.forecast is not None
     if forecast_mode:
-        # In forecast mode, phase is not used for genesis — month_phases
-        # from the config drive everything. We still run ONE phase label
-        # for output naming. Use "FCST" as a pseudo-phase.
         phases = ["FCST"]
+    elif genesis_mode == "GLM":
+        phases = ["ALL"]  # single GLM climate-conditioned catalogue
     elif args.phase == "ALL":
         phases = ["LN", "NEU", "EN"]
     else:
@@ -399,6 +689,8 @@ def main():
             years_per_loop=args.years,
             use_yearly=not args.no_yearly,
             outdir=args.outdir,
+            valid_seasons=valid_seasons,
+            global_seed=args.global_seed,
         )
     else:
         worker_fn = partial(
@@ -406,6 +698,8 @@ def main():
             years_per_loop=args.years,
             use_yearly=not args.no_yearly,
             outdir=args.outdir,
+            valid_seasons=valid_seasons,
+            global_seed=args.global_seed,
         )
 
     if n_workers == 1:

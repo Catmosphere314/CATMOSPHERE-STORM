@@ -26,7 +26,7 @@ from CODE.siena_utils import (
 from pathlib import Path
 
 
-def _get_IBStrack(url, local_path, file_name):
+def _get_ibtracs(url, local_path, file_name):
     # Specify the local file path where you want to save the downloaded file
     local_file_path = local_path + file_name
 
@@ -333,21 +333,47 @@ def climatology_data(year):
     # download data from IBTrACS
     file_name = "/IBTrACS.ALL.v04r01.nc"
 
-    _get_IBStrack(
+    _get_ibtracs(
         "https://www.ncei.noaa.gov/data/international-best-track-archive-for-climate-stewardship-ibtracs/v04r01/access/netcdf/",
         local_path,
         file_name,
     )
 
-    # open file of IBStrack
-    cyclones = xr.open_dataset(local_path + file_name)
-    filtered_cyclones = cyclones.where(cyclones.season >= year[0], drop=True)
-    filtered_cyclones = filtered_cyclones.where(
-        filtered_cyclones.season <= year[1], drop=True
-    )
-    filtered_cyclones.to_netcdf(
-        local_path + "/IBTrACS." + str(year[0]) + "_" + str(year[1]) + "v04r01.nc"
-    )
+    ibtracs_processed_path = local_path + f"/IBTrACS.{str(year[0])}_{str(year[1])}v04r01.nc"
+
+    if Path(ibtracs_processed_path).is_file():
+        print("IBTRACS already processed")
+    else:
+        # open file of IBStrack
+        cyclones = xr.open_dataset(local_path + file_name).compute()
+        
+        # Select storms by actual calendar year of first observation,
+        # not by the IBTrACS seasonal label.
+
+        first_time = pd.to_datetime(
+            np.char.strip(
+                cyclones["iso_time"]
+                .isel(date_time=0)
+                .values.astype("U")
+            ),
+            errors="coerce",
+        )
+
+        if first_time.isna().any():
+            raise ValueError("Missing or invalid IBTrACS storm start timestamps")
+
+        mask = (
+            (first_time.year >= year[0])
+            & (first_time.year <= year[1])
+        )
+
+        filtered_cyclones = cyclones.isel(
+            storm=np.flatnonzero(mask)
+        )
+
+        filtered_cyclones.to_netcdf(
+            ibtracs_processed_path
+        )
 
 
 ###########################################################
@@ -547,6 +573,8 @@ def build_pooled_and_phase_climatologies(
     climate_df = _add_phase_labels(climate_df, abs(threshold), -abs(threshold))
     _save_phase_table(climate_df, local_path)
 
+    print("saved index in " + str(local_path))
+
     # Build all climatologies through the single unified function
     variables = [
         ("Monthly_mean_SST.nc", "sst", "Monthly_mean_SST", None, 1.0),
@@ -557,7 +585,9 @@ def build_pooled_and_phase_climatologies(
 
     for nc_file, varname, stem, plev, scale in variables:
         nc_path = op.join(local_path, nc_file)
+        print(str(nc_path))
         if op.exists(nc_path):
+            print("Exists")
             compute_phase_climatology(
                 nc_path,
                 varname,
@@ -657,6 +687,7 @@ def save_yearly_env_fields(climate_df, period):
             month_pool[ph][mo].sort()
 
     save_env_pool(local_path, month_pool)
+
     for ph in ["LN", "NEU", "EN"]:
         month_counts = {m: len(yrs) for m, yrs in month_pool[ph].items()}
         print(f"  {ph} month pool: {month_counts}")
