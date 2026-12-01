@@ -98,6 +98,13 @@ def step1_download_era5(
             months=months,
             output_path=era5_raw_path(short, is_pressure=False, year_range=year_range),
             overwrite=overwrite,
+            domain = {
+                "global": False,  # omit `area` from CDS request, get full [0, 360)
+                "lat_max": 65,  # used only if global=False
+                "lat_min": -65,
+                "lon_min": 0,
+                "lon_max": 360,
+            },
         )
 
     for cds_name, short in config.PRESSURE_LEVEL_VARS.items():
@@ -108,6 +115,13 @@ def step1_download_era5(
             months=months,
             output_path=era5_raw_path(short, is_pressure=True, year_range=year_range),
             overwrite=overwrite,
+            domain={
+                "global": False,  # omit `area` from CDS request, get full [0, 360)
+                "lat_max": 65,  # used only if global=False
+                "lat_min": -65,
+                "lon_min": 0,
+                "lon_max": 360,
+            },
         )
 
 
