@@ -19,6 +19,7 @@ __location__ = os.getcwd()
 
 
 WEIGHTS_PRESENT_FUTURE = [0.2, 0.8]  # calibration and simulator must match
+KT_TO_MS = 0.5144444444
 DEFAULT_DECAY_PARAMETERS_PATH = (
     Path(__file__).resolve().parents[1] / "DATA" / "parameters" / "storm_l_decay.json"
 )
@@ -61,6 +62,12 @@ def load_decay_parameters(filepath):
             "Coastline snapshot or raster configuration differs from fitted coefficients"
         )
 
+    for basin, pars in payload["basins"].items():
+        if pars.get("model") != "STORM-L":
+            raise ValueError(
+                f"{basin}: coefficient model {pars.get('model')!r} is not the "
+                "new continuous exponential; rerun MASTER_preprocessing"
+            )
     return payload["basins"]
 
 
@@ -155,7 +162,7 @@ def _decode_agency(value):
     return str(value).strip()
 
 
-def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
+def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=120):
 
     df1 = ibtracs.isel(quadrant=0).to_dataframe()[
         [
@@ -170,6 +177,7 @@ def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
             "iso_time",
             "wmo_wind",
             "wmo_agency",
+            "nature",
             "wmo_pres",
             "track_type",
             "main_track_sid",
@@ -184,7 +192,9 @@ def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
         for w, a in zip(df1["wmo_wind"], df1["wmo_agency"])
     ]
 
-    df = df1.loc[df1["wind_ms"] >= TS_THRESHOLD_MS].copy()
+    # Do NOT pre-filter by wind: observations below TS are necessary to
+    # identify the inland intensity asymptote and the time-to-TS-crossing.
+    df = df1.copy()
 
     # Decode byte strings
     def decode_string(x):
@@ -196,6 +206,7 @@ def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
     df["name"] = df["name"].map(decode_string)
     df["basin"] = df["basin"].map(decode_string)
     df["track_type"] = df["track_type"].map(decode_string)
+    df["nature"] = df["nature"].map(decode_string)
     df["time"] = pd.to_datetime(
         df["iso_time"].map(decode_string),
         errors="coerce",
@@ -227,6 +238,11 @@ def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
             previous = storm.iloc[start - 1]
             first_land = storm.iloc[start]
 
+            # NATURE=TS refers to tropical status (not a wind threshold).
+            # Ignore cases entering land as ET or other non-tropical systems.
+            if previous["nature"] != "TS" or first_land["nature"] != "TS":
+                continue
+
             dt = first_land["time"] - previous["time"]
 
             if dt > pd.Timedelta(hours=6):
@@ -243,6 +259,9 @@ def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
             end = start
 
             while end < len(storm) and on_land[end]:
+                # Stop at first non-tropical regime, including ET.
+                if storm.loc[end, "nature"] != "TS":
+                    break
                 if end > start:
                     gap = storm.loc[end, "time"] - storm.loc[end - 1, "time"]
 
@@ -356,101 +375,81 @@ def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=48):
     return episodes
 
 
-def predict_storm_l(v0_ms, T_l_hours, D_km, params):
-    """Predict STORM-L wind intensity, returning m/s."""
+def predict_storm_l(v0_ms, T_l_hours, D_km, params=None):
+    """Continuous two-parameter exposure decay, m/s output.
 
-    kt_to_ms = 0.5144444444
-    vb = 26.7  # knots
+    Compatible with SAMPLE_TC_PRESSURE's historical 4-argument call.
+    D_km is retained for API compatibility but is not used by this model.
+    A 3-argument call (v0, T, params) is also supported for older analyses.
+    Saved parameter `v_b` remains in knots for on-disk compatibility.
+    """
+    if params is None:
+        params = D_km
 
-    T = np.asarray(T_l_hours, dtype=float)
-    D = np.asarray(D_km, dtype=float)
+    alpha = float(params["alpha"])
+    vb_ms = float(params["v_b"]) * KT_TO_MS
+    r = float(params.get("R", 1.0))
+    if not (np.isfinite(alpha) and alpha > 0):
+        raise ValueError(f"Invalid inland alpha={alpha}")
+    if not (np.isfinite(vb_ms) and 0 <= vb_ms < TS_THRESHOLD_MS):
+        raise ValueError(f"Invalid inland v_b={vb_ms} m/s; must be below TS")
+    if not np.isclose(r, 1.0, atol=1e-12):
+        raise ValueError("Continuous STORM-L requires R=1; refit coefficients")
 
-    v0 = np.asarray(v0_ms, dtype=float) / kt_to_ms
-
-    alpha = params["alpha"]
-    r = params["R"]
-    c1 = params["C1"]
-    d1 = params["D1"]
-    t0 = params["t0_hours"]
-
-    correction = T * (t0 - T) * (c1 * np.log(np.maximum(D, 1.0)) + d1)
-
-    v = vb + (r * v0 - vb) * np.exp(-alpha * T) - correction
-
-    return v * kt_to_ms
+    T = np.maximum(np.asarray(T_l_hours, dtype=float), 0.0)
+    v0 = np.asarray(v0_ms, dtype=float)
+    return vb_ms + (v0 - vb_ms) * np.exp(-alpha * T)
 
 
-def predict_storm_landfrac(
-    episode, alpha=0.095, t0=100.0, r=0.9, c1=0.0109, d1=-0.0503
-):
+def predict_storm_landfrac(episode, alpha=0.095, v_b_ms=10.0):
     params = {
-        "alpha": alpha,
-        "R": r,
-        "C1": c1,
-        "D1": d1,
-        "t0_hours": t0,
+        "alpha": float(alpha),
+        "R": 1.0,
+        "v_b": float(v_b_ms) / KT_TO_MS,  # JSON storage unit: knots
     }
-
     T_l = np.cumsum(episode["dt"] * episode["L"])
-
-    return predict_storm_l(
-        episode["v0"],
-        T_l,
-        episode["d"],
-        params,
-    )
+    return predict_storm_l(episode["v0"], T_l, 0.0, params)
 
 
-def fit_STORM_landfrac(train: pd.DataFrame):
-    """Training the STORM-L decay model to landfall episodes using least-squares optimization."""
+def fit_STORM_landfrac(train):
+    """Fit alpha (1/effective inland hour) and v_b (m/s) jointly.
 
-    n_episodes = Counter(episode["sid"] for episode in train)
+    Each storm contributes equal total squared-error weight; within each
+    storm, each landfall episode also receives equal total weight.
+    """
+    if not train:
+        raise ValueError("No inland decay episodes available")
 
-    def residuals(params):
+    n_episodes = Counter(ep["sid"] for ep in train)
+    upper_vb = float(TS_THRESHOLD_MS) - 1e-3
 
-        alpha = np.exp(params[0])
-        r = params[1]
-
-        # Rescaled optimization parameters
-        c1 = params[2] * 0.01
-        d1 = params[3] * 0.05
-
+    def residuals(x):
+        alpha = float(np.exp(x[0]))
+        v_b_ms = float(x[1])
         return np.concatenate(
             [
-                (
-                    predict_storm_landfrac(
-                        episode,
-                        alpha=alpha,
-                        r=r,
-                        c1=c1,
-                        d1=d1,
-                    )
-                    - episode["y"]
-                )
-                / np.sqrt(len(episode["y"]) * n_episodes[episode["sid"]])
-                for episode in train
+                (predict_storm_landfrac(ep, alpha=alpha, v_b_ms=v_b_ms) - ep["y"])
+                / np.sqrt(len(ep["y"]) * n_episodes[ep["sid"]])
+                for ep in train
             ]
         )
 
-    opt = least_squares(
-        residuals,
-        x0=[
-            np.log(0.095),
-            0.9,
-            1.09,
-            -1.006,
-        ],
-    )
-
-    if not opt.success:
-        raise RuntimeError(f"STORM-L fitting failed: {opt.message}")
-
-    return (
-        float(np.exp(opt.x[0])),
-        float(opt.x[1]),
-        float(opt.x[2] * 0.01),
-        float(opt.x[3] * 0.05),
-    )
+    bounds = ([np.log(1e-5), 0.0], [np.log(1.0), upper_vb])
+    candidates = []
+    for initial_vb in (4.0, 8.0, min(13.7357, upper_vb - 0.01)):
+        opt = least_squares(
+            residuals,
+            x0=[np.log(0.1), initial_vb],
+            bounds=bounds,
+            max_nfev=2000,
+            x_scale="jac",
+        )
+        if opt.success and np.all(np.isfinite(opt.fun)):
+            candidates.append(opt)
+    if not candidates:
+        raise RuntimeError("Joint STORM-L alpha/v_b optimization failed")
+    opt = min(candidates, key=lambda x: np.sum(x.fun**2))
+    return float(np.exp(opt.x[0])), float(opt.x[1])  # v_b in m/s
 
 
 def evaluate(test, predict_fn):
@@ -480,15 +479,13 @@ def fit_decay_model(
         if not basin_episodes:
             raise ValueError(f"No episodes available for basin {basin}")
 
-        alpha, r, c1, d1 = fit_STORM_landfrac(basin_episodes)
+        alpha, v_b_ms = fit_STORM_landfrac(basin_episodes)
 
         parameters[basin] = {
             "model": "STORM-L",
             "alpha": alpha,
-            "R": r,
-            "C1": c1,
-            "D1": d1,
-            "t0_hours": 100,
+            "R": 1.0,
+            "v_b": v_b_ms / KT_TO_MS,  # knots in saved JSON
             "radius_km": 100,
         }
 
@@ -496,7 +493,7 @@ def fit_decay_model(
             results = evaluate(
                 basin_episodes,
                 lambda ep, p=parameters[basin]: predict_storm_l(
-                    ep["v0"], np.cumsum(ep["dt"] * ep["L"]), ep["d"], p
+                    ep["v0"], np.cumsum(ep["dt"] * ep["L"]), 0.0, p
                 ),
             )
             print(basin, results)
