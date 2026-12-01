@@ -887,7 +887,7 @@ def _select_lambda_pressure_cv(df_basin, lambda_grid=None, min_fold_size=20):
 
 PRESSURE_MODEL_DIR = Path(__location__) / "pressure_models"
 PRESSURE_OBSERVATIONS_PATH = Path(__location__) / "TC_PRESSURE_OBSERVATIONS.npz"
-BASIN_NAME = ["EP", "NA", "NI", "SI", "SP", "WP"]
+BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
 
 
 def _pressure_residual_pairs(frame, residuals):
@@ -1142,12 +1142,12 @@ def pressure_coefficient(idx_basin, *, data_file=None, model_dir=None):
         subset = frame.loc[frame.basin_idx == basin_idx].copy()
         if len(subset) < 150:
             raise ValueError(
-                f"Insufficient {BASIN_NAME[basin_idx]} training rows: {len(subset)}"
+                f"Insufficient {BASIN_NAMES[basin_idx]} training rows: {len(subset)}"
             )
         model = PressureModel().fit_deterministic(subset).fit_residuals(subset)
-        out = model_dir / f"{BASIN_NAME[basin_idx]}_pressure_model.joblib"
+        out = model_dir / f"{BASIN_NAMES[basin_idx]}_pressure_model.joblib"
         model.save(out)
-        report[BASIN_NAME[basin_idx]] = dict(
+        report[BASIN_NAMES[basin_idx]] = dict(
             rows=len(subset),
             d=float(model.d_),
             rho=float(model.rho),
@@ -1157,5 +1157,5 @@ def pressure_coefficient(idx_basin, *, data_file=None, model_dir=None):
             train_mse=float(model.train_mse_),
             file=str(out),
         )
-        print(f"M0 {BASIN_NAME[basin_idx]}: {report[BASIN_NAME[basin_idx]]}")
+        print(f"M0 {BASIN_NAMES[basin_idx]}: {report[BASIN_NAMES[basin_idx]]}")
     return report
