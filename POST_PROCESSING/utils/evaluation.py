@@ -70,7 +70,10 @@ except ImportError:
 import numpy as np
 import pandas as pd
 from scipy import stats
-from POST_PROCESSING.utils.climada_utils import from_simulations_storm_mod
+from POST_PROCESSING.utils.climada_utils import (
+    from_simulations_storm_mod,
+    read_storm_table,
+)
 from CODE.siena_utils import (
     TS_THRESHOLD_MS,
     C1_THRESHOLD_MS,
@@ -164,7 +167,7 @@ STORM_COLUMNS_PRESS = [
     "landfall",
     "dist_land",
     "pressure_env",
-    "ref_year"
+    "ref_year",
 ]
 
 
@@ -174,60 +177,23 @@ STORM_COLUMNS_PRESS = [
 
 
 def load_storm_file(filepath: str) -> pd.DataFrame:
-    """Load a single STORM .txt file into a DataFrame."""
-    print(filepath)
-    if "SIENA" in filepath:
-        df = pd.read_csv(
-            filepath,
-            header=None,
-            names=STORM_COLUMNS_PRESS,
-            dtype={
-                "year": np.int32,
-                "month": np.int32,
-                "storm_id": np.int32,
-                "timestep": np.int32,
-                "basin_id": np.int32,
-                "lat": np.float64,
-                "lon": np.float64,
-                "pressure": np.float64,
-                "wind": np.float64,
-                "rmax": np.float64,
-                "ss_cat": np.int32,
-                "landfall": np.int32,
-                "dist_land": np.float64,
-                "pressure_env": np.float32,
-                "ref_year" : np.int32
-            },
-        )
-    else:
-        df = pd.read_csv(
-            filepath,
-            header=None,
-            names=STORM_COLUMNS,
-            dtype={
-                "year": np.int32,
-                "month": np.int32,
-                "storm_id": np.int32,
-                "timestep": np.int32,
-                "basin_id": np.int32,
-                "lat": np.float64,
-                "lon": np.float64,
-                "pressure": np.float64,
-                "wind": np.float64,
-                "rmax": np.float64,
-                "ss_cat": np.int32,
-                "landfall": np.int32,
-                "dist_land": np.float64,
-            },
-        )
-    # Drop rows where wind is NaN (can occur from numerical issues in simulation)
-    n_before = len(df)
+    """Load legacy 13/15-column and GLM 20-column TXT without shifting data."""
+    df = read_storm_table(filepath).rename(
+        columns={
+            "time_start": "month",
+            "tc_num": "storm_id",
+            "time_delta": "timestep",
+            "basin": "basin_id",
+            "pres": "pressure",
+            "rmw": "rmax",
+            "category": "ss_cat",
+            "dist_to_land": "dist_land",
+        }
+    )
+    # All optional provenance columns are preserved (when present).
     df = df.dropna(subset=["wind", "pressure"])
-    n_dropped = n_before - len(df)
-    if n_dropped > 0:
-        print(
-            f"  Warning: dropped {n_dropped} rows with NaN wind in {os.path.basename(filepath)}"
-        )
+    for col in ("year", "month", "storm_id", "timestep", "basin_id", "ss_cat"):
+        df[col] = df[col].astype(np.int32)
     return df
 
 
@@ -237,31 +203,62 @@ def _find_catalog_files(
     phase: Optional[str] = None,
     file_pattern: Optional[str] = None,
 ) -> List[str]:
-    """
-    Auto-discover STORM .txt files in *folder* for a given basin (and
-    optional ENSO phase).  Returns a sorted list of file paths.
-
-    Supports both naming conventions:
-      STORM_DATA_IBTRACS_{basin}_{phase}_1000_YEARS_{id}.txt   (SIENA / IH-STORM)
-      STORM_DATA_IBTRACS_{basin}_1000_YEARS_{id}.txt           (original STORM / B0)
-    """
+    """Discover historical, ENSO-phase and SEAS5-member STORM TXT files."""
     if file_pattern is not None:
         pattern = file_pattern.format(basin=basin, phase=phase or "")
-        hits = sorted(glob.glob(os.path.join(folder, pattern)))
-        if hits:
-            return hits
+        return _sort_storm_files(glob.glob(os.path.join(folder, pattern)))
 
-    # Try phase-aware naming first
+    if phase in ("FCST", "FORECAST"):
+        return _sort_storm_files(
+            glob.glob(
+                os.path.join(
+                    folder, f"STORM_DATA_IBTRACS_{basin}_FORECAST_m*_*_YEARS_*.txt"
+                )
+            )
+        )
     if phase is not None:
-        pattern = f"STORM_DATA_IBTRACS_{basin}_{phase}_1000_YEARS_*.txt"
-        hits = sorted(glob.glob(os.path.join(folder, pattern)))
-        if hits:
-            return hits
+        files = glob.glob(
+            os.path.join(folder, f"STORM_DATA_IBTRACS_{basin}_{phase}_*_YEARS_*.txt")
+        )
+        if files:
+            return _sort_storm_files(files)
+    files = glob.glob(os.path.join(folder, f"STORM_DATA_IBTRACS_{basin}_*_YEARS_*.txt"))
+    # Never accidentally pool forecast members into a historical comparison.
+    files = [f for f in files if "_FORECAST_m" not in os.path.basename(f)]
+    if files:
+        return _sort_storm_files(files)
+    # If only forecast files exist and caller did not specify phase, allow them.
+    return _sort_storm_files(
+        glob.glob(
+            os.path.join(
+                folder, f"STORM_DATA_IBTRACS_{basin}_FORECAST_m*_*_YEARS_*.txt"
+            )
+        )
+    )
 
-    # Fallback to legacy naming  (no phase in filename)
-    pattern = f"STORM_DATA_IBTRACS_{basin}_1000_YEARS_*.txt"
-    hits = sorted(glob.glob(os.path.join(folder, pattern)))
-    return hits
+
+def _sort_storm_files(files: Sequence[str]) -> List[str]:
+    """Sort by member and loop numerically, not lexicographically."""
+
+    def key(path):
+        name = os.path.basename(path)
+        member_match = re.search(r"_FORECAST_m(\d+)_", name)
+        loop_match = re.search(r"_YEARS_(\d+)\.txt$", name)
+        return (
+            int(member_match.group(1)) if member_match else -1,
+            int(loop_match.group(1)) if loop_match else 0,
+            name,
+        )
+
+    return sorted(files, key=key)
+
+
+def _file_year_count(filepath: str, df: pd.DataFrame) -> int:
+    """Read declared years from filename, including years with zero storms."""
+    m = re.search(r"_(\d+)_YEARS_\d+\.txt$", os.path.basename(filepath))
+    if m:
+        return int(m.group(1))
+    return int(df["year"].max()) + 1
 
 
 def load_catalog(
@@ -310,7 +307,7 @@ def load_catalog(
     for fpath in files:
         df = load_storm_file(fpath)
         # Infer number of years in this chunk from max year + 1
-        n_years_chunk = int(df["year"].max()) + 1
+        n_years_chunk = _file_year_count(fpath, df)
 
         df["global_year"] = df["year"] + year_offset
 
@@ -982,21 +979,20 @@ def return_periods_at_cities(
             crs="EPSG:4326",
         )
 
-        if "SIENA" in catalog[0]:
-            # from climada_utils import add_p_env
-
-            scenarios = [
-                # add_p_env(path_to_file=i, tracks=from_simulations_storm_mod(i))
-                from_simulations_storm_mod(i)
-                for i in catalog
-                if ("_" + basin + "_" in i.split("/")[-1])
-            ]
-        else:
-            scenarios = [
-                TCTracks.from_simulations_storm(i)
-                for i in catalog
-                if "_" + basin + "_" in i.split("/")[-1]
-            ]
+        # Dispatch per file by actual schema, never by folder name: the same
+        # evaluation can include both original STORM and extended simulations.
+        scenarios = []
+        for path in catalog:
+            if "_" + basin + "_" not in os.path.basename(path):
+                continue
+            with open(path, encoding="utf-8") as f:
+                width = len(f.readline().split(","))
+            if width >= 15:
+                scenarios.append(from_simulations_storm_mod(path))
+            elif width == 13:
+                scenarios.append(TCTracks.from_simulations_storm(path))
+            else:
+                raise ValueError(f"Unsupported storm TXT width {width}: {path}")
 
         pooled_tracks = pool_tctracks(scenarios, deduplicate=False)
 
@@ -1576,7 +1572,6 @@ PHASE_LABELS = {
 
 # Saffir-Simpson thresholds in 10-min m/s (for annotations)
 SS_THRESH_10MIN = {"Cat 1": 33, "Cat 2": 43, "Cat 3": 50, "Cat 4": 58, "Cat 5": 70}
-
 
 
 # ── Map axis helpers ──
