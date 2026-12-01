@@ -1,165 +1,236 @@
-import numpy as np
-from climada.hazard import TCTracks
+"""Read STORM/CATMOSPHERE output and convert to CLIMADA TCTracks.
+
+Accepted numeric TXT schemas: legacy 13 columns, 15 columns with environmental
+pressure, and 20 columns with climate-scenario provenance.  Where present,
+``<filename>.columns.json`` must match the column count and base-field order.
+"""
+
 from pathlib import Path
 import datetime as dt
-import xarray as xr
+import json
+
+import numpy as np
 import pandas as pd
+import xarray as xr
+from climada.hazard import TCTracks
 from climada.util import ureg
 
-
 STORM_1MIN_WIND_FACTOR = 0.88
-# Scaling factor used in Bloemendaal et al. (2020) to convert 1-minute sustained wind speeds to
-# 10-minute sustained wind speeds.
+
+# Internal column names, in physical TXT order, not alphabetical order.
+STORM_BASE_COLUMNS = [
+    "year",
+    "time_start",
+    "tc_num",
+    "time_delta",
+    "basin",
+    "lat",
+    "lon",
+    "pres",
+    "wind",
+    "rmw",
+    "category",
+    "landfall",
+    "dist_to_land",
+]
+STORM_EXTRA_COLUMNS = ["pressure_env", "ref_year"]
+STORM_SCENARIO_COLUMNS = [
+    "global_scenario_id",
+    "historical_environment_season",
+    "forecast_base_year",
+    "ensemble_member",
+    "future_historical_season",
+]
+STORM_COLUMNS_13 = STORM_BASE_COLUMNS
+STORM_COLUMNS_15 = STORM_COLUMNS_13 + STORM_EXTRA_COLUMNS
+STORM_COLUMNS_20 = STORM_COLUMNS_15 + STORM_SCENARIO_COLUMNS
+
+# This is the generator's authoritative sidecar schema (not Pandas column names).
+_GENERATOR_COLUMNS = [
+    "synthetic_year_local",
+    "genesis_month",
+    "storm_number",
+    "track_step",
+    "basin_index",
+    "latitude",
+    "longitude",
+    "pressure_hpa",
+    "wind_ms",
+    "rmax",
+    "category",
+    "landfall_flag",
+    "distance_to_coast",
+    "penv_hpa",
+    "environment_month_source_year",
+    "global_scenario_id",
+    "historical_environment_season",
+    "forecast_base_year",
+    "ensemble_member",
+    "future_historical_season",
+]
 
 
-def add_p_env(path_to_file: str | Path, tracks: TCTracks) -> TCTracks:
+def _n_columns(path):
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                return len(line.split(","))
+    raise ValueError(f"Empty STORM TXT file: {path}")
 
-    # Read raw file to grab column 14 (0-indexed: col 13)
-    raw = np.loadtxt(path_to_file, delimiter=",")  # STORM uses whitespace-delimited
 
-    # The tracks in tracks.data are built sequentially from the file,
-    # one per (year, storm_num) pair, in file order.
-    row_idx = 0
-    for track in tracks.data:
-        n_steps = track.sizes["time"]
-        penv = raw[row_idx : row_idx + n_steps, 13]
-        track["environmental_pressure"] = ("time", penv)
-        row_idx += n_steps
+def read_storm_table(path: str | Path) -> pd.DataFrame:
+    """Strictly load original 13-, revised 15-, or scenario-rich 20-column TXT.
 
-    assert row_idx == raw.shape[0], "Row count mismatch — check for filtering in reader"
+    Raises for unknown or mismatched layouts rather than allowing Pandas to
+    silently move leftmost columns into a MultiIndex.
+    """
+    path = Path(path)
+    width = _n_columns(path)
+    schemas = {13: STORM_COLUMNS_13, 15: STORM_COLUMNS_15, 20: STORM_COLUMNS_20}
+    if width not in schemas:
+        raise ValueError(
+            f"{path.name}: {width} columns; expected 13, 15 or 20. "
+            "Inspect the TXT and its .columns.json sidecar."
+        )
 
-    return tracks
+    sidecar = Path(str(path) + ".columns.json")
+    if sidecar.exists():
+        with sidecar.open(encoding="utf-8") as f:
+            provided_schema = json.load(f)
+        if len(provided_schema) != width:
+            raise ValueError(
+                f"{path.name}: {width} TXT columns but "
+                f"{len(provided_schema)} sidecar entries"
+            )
+        if width == 20 and provided_schema != _GENERATOR_COLUMNS:
+            raise ValueError(
+                f"{sidecar.name}: unrecognized 20-column ordering. "
+                "Update the reader instead of silently shifting columns."
+            )
+
+    # index_col=False prevents implicit index reconstruction; exact width is
+    # checked above, and all values should be numeric from np.savetxt.
+    df = pd.read_csv(path, header=None, names=schemas[width], index_col=False)
+    if len(df.columns) != width or (width == 20 and df.isna().any().any()):
+        raise ValueError(f"Invalid or inconsistent STORM file: {path}")
+    for col in df.columns:
+        df[col] = pd.to_numeric(df[col], errors="raise")
+    return df
 
 
 def from_simulations_storm_mod(path, years=None) -> TCTracks:
-    """Create new TCTracks object from STORM simulations
+    """Create CLIMADA tracks from 13-, 15-, or 20-column STORM TXT files.
 
-        Bloemendaal et al. (2020): Generation of a global synthetic tropical cyclone hazard
-        dataset using STORM. Scientific Data 7(1): 40.
-
-    Track data available for download from
-
-        https://doi.org/10.4121/uuid:82c1dc0d-5485-43d8-901a-ce7f26cda35d
-
-    Wind speeds are converted to 1-minute sustained winds through division by 0.88 (this value
-    is taken from Bloemendaal et al. (2020), cited above).
-
-    Parameters
-    ----------
-    path : str
-        Full path to a txt-file as contained in the `data.zip` archive from the official source
-        linked above.
-    years : list of int, optional
-        If given, only read the specified "years" from the txt-File. Note that a "year" refers
-        to one ensemble of tracks in the data set that represents one sample year.
-
-    Returns
-    -------
-    tracks : TCTracks
-        TCTracks with data from the STORM simulations.
-
-    Notes
-    -----
-    All tracks are set in the year 1980. The id of the year (starting from 0) is saved in the
-    attribute 'id_no'. To obtain the year of each track use
-
-    >>> years = [int(tr.attrs['id_no'] / 1000) for tr in tc_tracks.data]
-    >>> # or, alternatively,
-    >>> years = [int(tr.attrs['sid'].split("-")[-2]) for tr in tc_tracks.data]
-
-    If a windfield is generated from these tracks using the method ``TropCylcone.from_tracks()``,
-    the following should be considered:
-
-    1. The frequencies will be set to ``1`` for each storm. Thus, in order to compute annual
-       values, the frequencies of the TropCylone should be changed to ``1/number of years``.
-    2. The storm year and the storm id are stored in the ``TropCyclone.event_name`` attribute.
+    Years are synthetic scenario labels, not actual historical years. For
+    forecast output, the 20-column metadata is retained on each track.
+    Wind is converted from model 10-minute m/s to 1-minute knots.
     """
     basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
-    tracks_df = pd.read_csv(
-        path,
-        names=[
-            "year",
-            "time_start",
-            "tc_num",
-            "time_delta",
-            "basin",
-            "lat",
-            "lon",
-            "pres",
-            "wind",
-            "rmw",
-            "category",
-            "landfall",
-            "dist_to_land",
-            "pressure_env",
-            "ref_year",
-        ],
-        converters={
-            "time_start": lambda d: dt.datetime(1980, int(float(d)), 1, 0),
-            "time_delta": lambda d: dt.timedelta(hours=3 * float(d)),
-            "basin": lambda d: basins[int(float(d))],
-        },
-        dtype={
-            "year": int,
-            "tc_num": int,
-            "category": int,
-        },
-    )
-
-    # filter specified years
+    tracks_df = read_storm_table(path)
     if years is not None:
-        tracks_df = tracks_df[np.isin(tracks_df["year"], years)]
+        tracks_df = tracks_df[tracks_df["year"].isin(years)].copy()
 
-    # a bug in the data causes some storm tracks to be double-listed:
-    tracks_df = tracks_df.drop_duplicates(subset=["year", "tc_num", "time_delta"])
+    # Keep one physical point per simulated storm/step; guard against any
+    # accidentally repeated steps without discarding other storms.
+    tracks_df = tracks_df.sort_values(
+        ["year", "tc_num", "time_delta"], kind="stable"
+    ).drop_duplicates(subset=["year", "tc_num", "time_delta"])
 
-    # conversion of units
     tracks_df["rmw"] *= (1 * ureg.kilometer).to(ureg.nautical_mile).magnitude
     tracks_df["wind"] *= (1 * ureg.meter / ureg.second).to(ureg.knot).magnitude
-
-    # convert from 10-minute to 1-minute sustained winds, see Bloemendaal et al. (2020)
     tracks_df["wind"] /= STORM_1MIN_WIND_FACTOR
 
-    # conversion to absolute times
-    tracks_df["time"] = tracks_df["time_start"] + tracks_df["time_delta"]
-
-    tracks_df = tracks_df.drop(
-        labels=["time_start", "time_delta", "landfall", "dist_to_land"], axis=1
+    tracks_df["time"] = (
+        pd.to_datetime(
+            {
+                "year": np.full(len(tracks_df), 1980),
+                "month": tracks_df["time_start"].astype(int).to_numpy(),
+                "day": np.ones(len(tracks_df), dtype=int),
+            }
+        ).to_numpy()
+        + pd.to_timedelta(3 * tracks_df["time_delta"], unit="h").to_numpy()
     )
 
-    # add tracks one by one
-    last_perc = 0
     fname = Path(path).name
-    groups = tracks_df.groupby(by=["year", "tc_num"])
-    data = []
-    for idx, group in groups:
-        track_name = f"{fname}-{idx[0]}-{idx[1]}"
-
-        data.append(
+    tracks = []
+    for (year, tc_num), group in tracks_df.groupby(["year", "tc_num"], sort=True):
+        year, tc_num = int(year), int(tc_num)
+        group = group.sort_values("time_delta", kind="stable")
+        numeric_basin = group["basin"].to_numpy(dtype=int)
+        if np.any((numeric_basin < 0) | (numeric_basin >= len(basins))):
+            raise ValueError(f"Invalid basin code for {fname}, storm {year}/{tc_num}")
+        meta = {
+            "max_sustained_wind_unit": "kn",
+            "central_pressure_unit": "mb",
+            "name": f"{fname}-{year}-{tc_num}",
+            "sid": f"{fname}-{year}-{tc_num}",
+            "orig_event_flag": False,  # Synthetic STORM output, not observations
+            "data_provider": "STORM",
+            "id_no": year * 1000 + tc_num,
+            "category": int(group["category"].max()),
+            "synthetic_year_local": year,
+            "storm_number": tc_num,
+        }
+        if "ensemble_member" in group:
+            meta.update(
+                {key: int(group.iloc[0][key]) for key in STORM_SCENARIO_COLUMNS}
+            )
+        variables = {
+            "time_step": ("time", np.full(len(group), 3, dtype=int)),
+            "max_sustained_wind": ("time", group["wind"].to_numpy()),
+            "central_pressure": ("time", group["pres"].to_numpy()),
+            "radius_max_wind": ("time", group["rmw"].to_numpy()),
+            "environmental_pressure": (
+                "time",
+                group["pressure_env"].to_numpy()
+                if "pressure_env" in group
+                else np.full(len(group), np.nan),
+            ),
+            "basin": ("time", np.asarray(basins)[numeric_basin].astype("<U2")),
+        }
+        tracks.append(
             xr.Dataset(
-                {
-                    "time_step": ("time", np.full(group["time"].shape, 3)),
-                    "max_sustained_wind": ("time", group["wind"].values),
-                    "central_pressure": ("time", group["pres"].values),
-                    "radius_max_wind": ("time", group["rmw"].values),
-                    "environmental_pressure": ("time", group["pressure_env"].values),
-                    "basin": ("time", group["basin"].values.astype("<U2")),
-                },
+                variables,
                 coords={
-                    "time": ("time", group["time"].values),
-                    "lat": ("time", group["lat"].values),
-                    "lon": ("time", group["lon"].values),
+                    "time": ("time", group["time"].to_numpy()),
+                    "lat": ("time", group["lat"].to_numpy()),
+                    "lon": ("time", group["lon"].to_numpy()),
                 },
-                attrs={
-                    "max_sustained_wind_unit": "kn",
-                    "central_pressure_unit": "mb",
-                    "name": track_name,
-                    "sid": idx[0],
-                    "orig_event_flag": True,
-                    "data_provider": "STORM",
-                    "id_no": idx[0] * 1000 + idx[1],
-                    "category": group["category"].max(),
-                },
+                attrs=meta,
             )
         )
-    return TCTracks(data)
+    return TCTracks(tracks)
+
+
+def add_p_env(path_to_file: str | Path, tracks: TCTracks) -> TCTracks:
+    """Attach MSLP to externally-created tracks, matching physical storm keys.
+
+    Tracks produced by ``from_simulations_storm_mod`` already include MSLP;
+    for those, this function is a no-op. Unlike the old row-counter logic, it
+    cannot attach pressure from a different storm after filtering or grouping.
+    """
+    if all(
+        "environmental_pressure" in ds
+        and np.isfinite(ds["environmental_pressure"].values).all()
+        for ds in tracks.data
+    ):
+        return tracks
+    raw = read_storm_table(path_to_file)
+    if "pressure_env" not in raw:
+        raise ValueError("File has no environmental pressure column")
+    lookup = {
+        (int(yr), int(n)): sub.sort_values("time_delta")
+        for (yr, n), sub in raw.groupby(["year", "tc_num"])
+    }
+    for ds in tracks.data:
+        if (
+            "environmental_pressure" in ds
+            and np.isfinite(ds["environmental_pressure"].values).all()
+        ):
+            continue
+        key = (int(ds.attrs["synthetic_year_local"]), int(ds.attrs["storm_number"]))
+        sub = lookup[key]
+        if len(sub) != ds.sizes["time"]:
+            raise ValueError(f"Length mismatch for storm {key}")
+        ds["environmental_pressure"] = ("time", sub["pressure_env"].to_numpy())
+    return tracks
