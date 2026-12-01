@@ -86,14 +86,14 @@ for basin in [b"EP", b"NA", b"NI", b"SI", b"SP", b"WP"]:
     nyear.append(len(np.unique(df1[df1["basin"] == basin]["season"].values)))
 years = np.unique(data.season.values)
 print("number of years: ", len(years), "from", years[0], "to", years[-1])
-preprocessing.extract_data(data, int(years[-1]), over_sea = True)
+preprocessing.extract_data(data, int(years[-1]))
 print("extract_data done")
 
 # Fit STORM-L against the SAME IBTrACS dataset used for other coefficients.
 # The precomputed land-fraction NetCDF must exist before this step.
 print("********************************")
 print("Fitting STORM-L landfall-decay coefficients")
-landfall_episodes = extract_landfall_episodes(data)
+landfall_episodes = extract_landfall_episodes(ibtracs = data, min_steps = 2, max_hours = 120)
 decay_basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
 decay_parameters = fit_decay_model(landfall_episodes, decay_basins)
 save_decay_parameters(decay_parameters, DEFAULT_DECAY_PARAMETERS_PATH)
@@ -178,7 +178,7 @@ print("wind_pressure_relationship done")
 PRESSURE_BACKEND = os.environ.get("STORM_PRESSURE_BACKEND", "m0_student_ar1").lower()
 if PRESSURE_BACKEND == "m0_student_ar1":
     print("********************************")
-    environmental.pressure_coefficient_new(idx_basin)
+    environmental.pressure_coefficient(idx_basin)
     print("M0 basin-specific Student-t AR(1) pressure models fitted")
 elif PRESSURE_BACKEND == "legacy":
     print("********************************")
