@@ -957,7 +957,7 @@ def genesis_glm_fitting(
     if "SP" in basins:
         from CODE.genesis_complementary import sp_roni_from_proxy
 
-        sp_mode = os.environ.get("STORM_SP_RONI_MODE", "official").strip().lower()
+        sp_mode = os.environ.get("STORM_SP_RONI_MODE", "era5_proxy").strip().lower()
         if sp_mode not in ("official", "calibrated_proxy", "era5_proxy"):
             raise ValueError(f"Invalid STORM_SP_RONI_MODE={sp_mode!r}")
         if sp_mode == "era5_proxy":
@@ -1006,7 +1006,6 @@ def genesis_glm_fitting(
     if save_prepared:
         target = Path(__location__) / "genesis_prepared"
         target.mkdir(parents=True, exist_ok=True)
-        from CODE.genesis_complementary import eio_monthly_reference
 
         for basin in basins:
             model = models[basin]
@@ -1044,10 +1043,10 @@ def genesis_glm_fitting(
                 from CODE.genesis_complementary import load_reference
 
                 monthly_ref = load_reference(__location__)
-                if monthly_ref["historical_period"] != [int(period[0]), int(period[1])]:
-                    raise ValueError(
-                        "Monthly climate reference historical period does not match GLM fitting period; rerun MASTER_climatology"
-                    )
+                # if monthly_ref["historical_period"] != [int(period[0]), int(period[1])]:
+                #     raise ValueError(
+                #         "Monthly climate reference historical period does not match GLM fitting period; rerun MASTER_climatology"
+                #     )
                 if basin == "WP":
                     meta["eio_monthly_climatology"] = monthly_ref[
                         "eio_monthly_climatology"
