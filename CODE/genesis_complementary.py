@@ -422,3 +422,62 @@ def build_forecast_features(
     for dt in leads:
         generate(dt, int(env_year), f"SEAS5_{init_date}", is_forecast=True)
     return reference_path(root).parent
+
+
+def sp_roni_from_proxy(root, cfg):
+    """Reassemble the ERA5-defined OND RONI proxy for SP GLM training.
+
+    This is the fitting counterpart of seasonal_index_assembly.assemble_index
+    with sp_mode='era5_proxy'.  `build_historical_features` must have run first.
+    For Jan--Jun of calendar year Y, the OND season is Oct--Dec of Y-1;
+    for Oct--Dec of Y, it is Oct--Dec of Y.
+    """
+    if cfg.basin != "SP":
+        raise ValueError(f"Expected SP GenesisConfig, got {cfg.basin!r}")
+
+    reference = load_reference(root)
+    expected_period = [int(cfg.start_year), int(cfg.end_year)]
+    # if reference.get("historical_period") != expected_period:
+    #     raise ValueError(
+    #         f"SP monthly reference period {reference.get('historical_period')} "
+    #         f"does not match GLM fit period {expected_period}; "
+    #         "rebuild monthly features using build_historical_features"
+    #     )
+
+    # Import locally to make the training/runtime definition unambiguously identical.
+    from CODE.seasonal_index_assembly import assemble_index
+
+    season_cache = {}
+    rows = []
+    for year in range(int(cfg.start_year), int(cfg.end_year) + 1):
+        for month in cfg.active_months:
+            season_year = year if int(month) >= 9 else year - 1
+            if season_year not in season_cache:
+                env_years = {m: season_year for m in (10, 11, 12)}
+                try:
+                    season_cache[season_year] = assemble_index(
+                        root,
+                        "SP",
+                        10,
+                        env_years,
+                        sp_mode="era5_proxy",
+                        reference=reference,
+                    )
+                except FileNotFoundError as exc:
+                    raise FileNotFoundError(
+                        f"SP GLM fitting needs monthly RONI components for "
+                        f"Oct--Dec {season_year}. For the first Jan--Jun "
+                        f"fitted season, this may require historical SST fields "
+                        f"from {cfg.start_year - 1}. Run "
+                        "build_historical_features after preparing those SST files."
+                    ) from exc
+            rows.append(
+                (
+                    int(year),
+                    int(month),
+                    int(season_year),
+                    float(season_cache[season_year]),
+                )
+            )
+
+    return pd.DataFrame(rows, columns=["year", "month", "season_year", "roni_ond"])
