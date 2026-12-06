@@ -24,6 +24,8 @@ from CODE.siena_utils import (
     compute_relative_vorticity_spherical,
 )
 from pathlib import Path
+from CODE.harmonize_ibtracs import IBTrACSHarmonizer
+import pathlib
 
 
 def _get_ibtracs(url, local_path, file_name):
@@ -316,7 +318,6 @@ def _download_profile_data(dir_data, year_list):
             out,
         )
 
-
 def climatology_data(year):
     """Download the necessary data if not yet in local."""
 
@@ -339,7 +340,7 @@ def climatology_data(year):
         file_name,
     )
 
-    ibtracs_processed_path = local_path + f"/IBTrACS.{str(year[0])}_{str(year[1])}v04r01.nc"
+    ibtracs_processed_path = local_path + f"/IBTrACS.{str(year[0])}_{str(year[1])}v04r01_harmonized.nc"
 
     if Path(ibtracs_processed_path).is_file():
         print("IBTRACS already processed")
@@ -371,9 +372,34 @@ def climatology_data(year):
             storm=np.flatnonzero(mask)
         )
 
-        filtered_cyclones.to_netcdf(
-            ibtracs_processed_path
+        # IBTRACS Harmonizer for filling missing winds and harmonize to 10-min sustained winds
+        h = IBTrACSHarmonizer(
+            wind_method="kk",  # also test "nominal"
+            wind_correction=True,
+            wind_reconstruction="adaptive",
+            temporal_dt_hours=6,  # original paired 6h lags, not row shifts
+            short_gap_hours=12,  # duration between two reference anchors
+            max_anchor_hours=72,  # per-anchor elapsed-time limit
+            max_bridge_hours=96,  # maximum two-sided AR/innovation span
+            max_step_hours=6,  # stop reconstruction across larger track gaps
+            two_sided_method="ar1",  # alternative: "innovation"
+            original_only=True,  # fitting constraints
+            anchor_original_only=False,  # require O at anchors if True
+            exposure="marine",  # no signed coastline distance yet
+            pressure_method="priority",
         )
+
+        cleaned_ibtracs = h.fit_transform(filtered_cyclones)
+        h.save(local_path + "/ibtracs_harmonizer.json")
+        h.export(cleaned_ibtracs, ibtracs_processed_path)
+        diag_path = local_path + "/DATA/diagnostics/IbtracsHarmonizer"
+        
+        
+        path = pathlib.Path(diag_path)
+        path.mkdir(parents=True, exist_ok=True)
+
+        pd.DataFrame(h.fit_audit).to_csv(diag_path + "/fit_audit_ibtracs.csv")
+        h.audit_reconstruction_coverage(cleaned_ibtracs).to_csv(diag_path + "/audit_coverage_ibtracs.csv")
 
 
 ###########################################################
