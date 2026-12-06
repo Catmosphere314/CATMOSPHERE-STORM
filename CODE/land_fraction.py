@@ -20,6 +20,8 @@ import warnings
 
 import numpy as np
 import xarray as xr
+from scipy.spatial import cKDTree
+
 
 # ERA5 inputs remain available only for reproducing the old comparison.
 ERA5_LAND_MASK_PATH = Path("/home/mbaldacchino/data/era5_land_sea_mask.nc")
@@ -239,6 +241,173 @@ def _compute_area_weighted(
             out[i] = np.where(valid_area > 0, land_area / valid_area, np.nan)
     # Due to floating point summation, very small excursions outside [0,1]
     return np.clip(out, 0, 1)
+
+
+EARTH_RADIUS_KM = 6371.0088
+
+
+def _spherical_xyz(lat, lon):
+    """Convert latitude/longitude to unit-sphere coordinates."""
+    phi = np.deg2rad(lat)
+    lam = np.deg2rad(lon)
+
+    return np.column_stack(
+        [
+            np.cos(phi) * np.cos(lam),
+            np.cos(phi) * np.sin(lam),
+            np.sin(phi),
+        ]
+    )
+
+
+def _compute_distance_to_land(
+    lat_in: np.ndarray,
+    lon_in: np.ndarray,
+    mask: np.ndarray,
+    lat_out: np.ndarray,
+    lon_out: np.ndarray,
+    signed: bool = True,
+    threshold: float = 0.5,
+    block_rows: int = 32,
+    workers: int = -1,
+    out: np.ndarray | None = None,
+) -> np.ndarray:
+    """Compute distance to land on a spherical Earth.
+
+    Distances are computed to the nearest source cell centre
+    belonging to the opposite surface type.
+
+    Args:
+    lat_in, lon_in : np.ndarray
+        Source grid coordinates. Latitude must be ascending, and longitude must be regular and globally periodic,
+        without a duplicated endpoint.
+    mask : np.ndarray
+        Source land mask: 0 = water, 1 = land. Fractional masks are classified using threshold.
+    lat_out, lon_out : np.ndarray
+        Output grid coordinates in degrees.
+    signed : bool
+        False: zero inland, positive offshore.
+        True: negative inland, positive offshore.
+    threshold : float
+        Minimum mask value classified as land.
+    block_rows : int
+        Number of output latitude rows processed together.
+    workers : int
+        Number of KDTree query workers (-1 = all cores).
+    out : np.ndarray or None
+        allow to directly write to the memory-mapped array.
+
+
+    Returns
+    -------
+    np.ndarray
+        Distance in kilometres, float32, with dimensions
+        (len(lat_out), len(lon_out)).
+    """
+    lat_in = np.asarray(lat_in)
+    lon_in = np.asarray(lon_in)
+    lat_out = np.asarray(lat_out)
+    lon_out = np.asarray(lon_out)
+    mask = np.asarray(mask)
+
+    if mask.shape != (len(lat_in), len(lon_in)):
+        raise ValueError("Mask shape does not match source grid")
+
+    if np.any(np.diff(lat_in) <= 0):
+        raise ValueError("lat_in must be strictly increasing")
+
+    dlon = 360.0 / len(lon_in)
+
+    if not np.allclose(np.diff(lon_in), dlon):
+        raise ValueError("lon_in must be regular and periodic")
+
+    if block_rows < 1:
+        raise ValueError("block_rows must be positive")
+
+    valid = np.isfinite(mask)
+    land = valid & (mask >= threshold)
+
+    shape = (len(lat_out), len(lon_out))
+
+    if out is None:
+        out = np.full(shape, np.nan, dtype=np.float32)
+    else:
+        if out.shape != shape:
+            raise ValueError("Output array shape mismatch")
+        if not np.issubdtype(out.dtype, np.floating):
+            raise ValueError("Output array must have a floating dtype")
+
+        out.fill(np.nan)
+
+    # Determine which source raster cells contain output points.
+    lat_edges = 0.5 * (lat_in[:-1] + lat_in[1:])
+
+    lat_idx = np.searchsorted(lat_edges, lat_out)
+
+    lon_idx = np.floor(((lon_out - lon_in[0]) % 360.0) / dlon + 0.5).astype(
+        np.int64
+    ) % len(lon_in)
+
+    def query_surface(target_mask, query_land, sign):
+        """Query distances to one surface type."""
+        j, k = np.nonzero(target_mask)
+        if len(j) == 0:
+            return
+
+        tree = cKDTree(_spherical_xyz(lat_in[j], lon_in[k]))
+        del j, k
+
+        for start in range(0, len(lat_out), block_rows):
+            stop = min(start + block_rows, len(lat_out))
+            block_mask = mask[
+                np.ix_(
+                    lat_idx[start:stop],
+                    lon_idx,
+                )
+            ]
+
+            selection = np.isfinite(block_mask) & (
+                (block_mask >= threshold) == query_land
+            )
+            r, c = np.nonzero(selection)
+
+            if len(r) == 0:
+                continue
+
+            xyz = _spherical_xyz(
+                lat_out[start + r],
+                lon_out[c],
+            )
+
+            chord, _ = tree.query(
+                xyz,
+                k=1,
+                workers=workers,
+            )
+
+            distance = 2.0 * EARTH_RADIUS_KM * np.arcsin(np.clip(chord / 2.0, 0.0, 1.0))
+            out[start + r, c] = (sign * distance).astype(np.float32)
+
+    # Offshore: distance to nearest land cell centre.
+    query_surface(
+        target_mask=land,
+        query_land=False,
+        sign=1.0,
+    )
+
+    if signed:
+        # Inland: negative distance to nearest water cell centre.
+        query_surface(
+            target_mask=valid & ~land,
+            query_land=True,
+            sign=-1.0,
+        )
+    else:
+        # Unsigned distance is zero over land.
+        for i, j in enumerate(lat_idx):
+            out[i, land[j, lon_idx]] = 0.0
+
+    return out
 
 
 def generate_land_fraction(
