@@ -34,6 +34,7 @@ from CODE.geography import (
     LAND_FRACTION_PATH,
     BINARY_RESOLUTION,
     FRACTION_RESOLUTION,
+    LAND_DIST_PATH,
 )
 
 SOURCE_RESOLUTION = 0.025
@@ -411,6 +412,116 @@ def generate_osm_land_fraction(
     return output
 
 
+
+def generate_osm_distland(
+    source=SOURCE_MASK_PATH,
+    output=LAND_DIST_PATH,
+    source_resolution=SOURCE_RESOLUTION,
+    output_resolution=FRACTION_RESOLUTION,
+    signed=True,
+    workers=-1,
+):
+    """Compute the global distance to land in kilometres."""
+    from CODE.land_fraction import _compute_distance_to_land
+
+    source = Path(source)
+
+    source_meta = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
+
+    if source_meta.get("resolution_deg") != source_resolution:
+        raise ValueError("Intermediate source resolution mismatch")
+
+    land = unpack_source_for_fraction(
+        source,
+        source_resolution,
+    )
+
+    ny, nx = land.shape
+
+    lat_in = -90 + (np.arange(ny) + 0.5) * source_resolution
+    lon_in = (np.arange(nx) + 0.5) * source_resolution
+
+    lat_out = (
+        -90 + (np.arange(round(180 / output_resolution)) + 0.5) * output_resolution
+    )
+
+    lon_out = (np.arange(round(360 / output_resolution)) + 0.5) * output_resolution
+
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    staging = output.with_name(f"{output.stem}.building.npy")
+
+    shape = (len(lat_out), len(lon_out))
+
+    try:
+        dst = np.lib.format.open_memmap(
+            staging,
+            mode="w+",
+            dtype=np.float32,
+            shape=shape,
+        )
+
+        try:
+            print(f"Computing {output.name}...", flush=True)
+
+            _compute_distance_to_land(
+                lat_in=lat_in,
+                lon_in=lon_in,
+                mask=land,
+                lat_out=lat_out,
+                lon_out=lon_out,
+                signed=signed,
+                block_rows=64,
+                workers=workers,
+                out=dst,
+            )
+
+        finally:
+            dst.flush()
+            del dst
+
+        output.with_suffix(".json").unlink(missing_ok=True)
+        os.replace(staging, output)
+
+        _atomic_json(
+            output.with_suffix(".json"),
+            {
+                "source": SOURCE_NAME,
+                "source_url": source_meta["source_url"],
+                "source_sha256": source_meta["source_sha256"],
+                "lakes": "land",
+                "method": "spherical_kdtree_nearest_cell_center",
+                "units": "km",
+                "signed": signed,
+                "sign_convention": (
+                    "negative_inland_positive_offshore"
+                    if signed
+                    else "zero_inland_positive_offshore"
+                ),
+                "land_threshold": 0.5,
+                "source_resolution_deg": source_resolution,
+                "output_resolution_deg": output_resolution,
+                "shape": list(shape),
+                "grid": {
+                    "crs": "EPSG:4326",
+                    "latitude_order": "ascending",
+                    "longitude_convention": "0_360",
+                    "grid_registration": "cell_center",
+                    "latitude_first_center": float(lat_out[0]),
+                    "longitude_first_center": float(lon_out[0]),
+                    "resolution_deg": output_resolution,
+                    "shape": list(shape),
+                    "array_axes": ["latitude", "longitude"],
+                },
+            },
+        )
+
+    finally:
+        staging.unlink(missing_ok=True)
+
+    return output
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Build memory-mapped binary and fractional masks using OSM land polygons"
@@ -470,6 +581,7 @@ def main(argv=None):
     )
     if not args.skip_fraction:
         generate_osm_land_fraction()
+        generate_osm_distland()
     print(f"OSM geography generated: {GEOGRAPHY_DIR}")
     if not args.skip_fraction:
         from CODE.geography import require_geography
