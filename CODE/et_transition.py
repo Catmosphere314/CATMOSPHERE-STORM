@@ -1,331 +1,407 @@
-"""Framework for estimating the Extra-Tropical transition.
+"""Basin-adjusted, complementary-log-log ET hazard for tropical-stage STORM.
 
-The interest is not into stopping the pressure process when switching to ET status,
-it's rather for clear identification of times when cyclonic structure is still effective.
+The risk set contains contiguous TS-strength intervals. ET is a terminal event
+for this *tropical-stage* process, not a physical cyclone dissipation model.
 
+Wind conventions: IBTrACS harmonizer global_wind_10min is in KNOTS.
+Environment: historical env_yearly/{VWS,SST}_{year}_{month}.npy, same units
+as the environmental rasters used during simulation. SST is not converted.
 """
 
+from __future__ import annotations
 
-import pandas as pd
-import numpy as np
-import xarray as xr
+import json
 from pathlib import Path
-import os
-from CODE.preprocessing import _nearest_indices
-
-DEFAULT_ET_TRANSITION_PATH = Path(__file__).parent.parent / "DATA" / "ET_TRANSITIONS.npz"
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
-
-
-def _fill_environment(
-    df: pd.DataFrame,
-    latitudes: np.ndarray,
-    longitudes: np.ndarray,
-    base_dir: str,
-) -> pd.DataFrame:
-    """Sample historical monthly environmental fields along IBTrACS tracks.
-
-    Each (year, month, variable) field is loaded only once.
-    No climatology fallback is permitted.
-    """
-    yearly = os.path.join(base_dir, "env_yearly")
-    variables = ("VWS", "RH600", "SST")
-
-    df = df.copy()
-
-    if df[["lat", "lon", "time_month"]].isna().any().any():
-        raise ValueError("Missing coordinates or observation dates.")
-
-    # Preallocate output arrays
-    results = {
-        var: np.full(len(df), np.nan, dtype=float)
-        for var in variables
-    }
-
-    coordinates = df[["lat", "lon"]].to_numpy(dtype=float)
-
-    # Compute spatial indices only once
-    ilat = _nearest_indices(latitudes, coordinates[:, 0])
-    ilon = _nearest_indices(
-        longitudes, coordinates[:, 1], cyclic=True
-    )
-
-    groups = df.groupby("time_month").indices
-
-    expected_shape = (len(latitudes), len(longitudes))
-
-    for yr_mo, positions in sorted(groups.items()):
-
-        for stem in variables:
-
-            path = os.path.join(
-                yearly,
-                f"{stem}_{yr_mo.year}_{yr_mo.month}.npy",
-            )
-
-            if not os.path.isfile(path):
-                raise FileNotFoundError(
-                    f"Missing actual ERA5 field: {path}"
-                )
-
-            field = np.load(
-                path,
-                mmap_mode="r",
-                allow_pickle=False,
-            )
-
-            if field.shape != expected_shape:
-                raise ValueError(
-                    f"Unexpected {path} shape {field.shape}; "
-                    f"expected {expected_shape}"
-                )
-
-            results[stem][positions] = field[
-                ilat[positions],
-                ilon[positions],
-            ]
-
-    for stem, values in results.items():
-        df[stem] = values
-
-    return df        
-
-    
-
-def extract_transition_episodes(ibtracs : xr.Dataset, basins : list[int]) -> pd.DataFrame:
-    """Extract the transition episodes necessary for fitting ET model.
-    
-    Args:
-        ibtracs : xr.Dataset, the IBTRACS dataset
-        basins : list, the basins to consider
-
-    Returns:
-        ????
-        
-    """
-    df1 = ibtracs.isel(quadrant=0).to_dataframe()[
-        [
-            "lat",
-            "lon",
-            "sid",
-            "season",
-            "number",
-            "basin",
-            "subbasin",
-            "name",
-            "iso_time",
-            "track_type",
-            "main_track_sid",
-            "signed_dist2land",
-            "dist2land",
-            "landfall",
-            "global_rmw",
-            "global_wind_10min",
-            "global_category",
-            "global_pressure",
-            "global_nature",
-        ]
-    ]
-
-
-    # Decode byte strings
-    def decode_string(x):
-        if isinstance(x, bytes):
-            return x.decode("utf-8", errors="ignore").strip()
-        return str(x).strip()
-
-
-    df["sid"] = df["sid"].map(decode_string)
-    df["name"] = df["name"].map(decode_string)
-    df["basin"] = df["basin"].map(decode_string)
-    df["track_type"] = df["track_type"].map(decode_string)
-    df["global_nature"] = df["global_nature"].map(decode_string)
-
-
-    df["time"] = pd.to_datetime(
-        df["iso_time"].map(decode_string),
-        errors="coerce",
-    )
-    df["time_month"] = (
-        df["time"].dt.to_period("M").dt.to_timestamp()
-    )
-
-    # Identify consecutive observations before filtering
-    df = df.dropna(subset=["time"]).sort_index()
-
-    storm_groups = df.groupby(level="storm")
-
-    df["next_nature"] = storm_groups["global_nature"].shift(-1)
-    df["next_time"] = storm_groups["time"].shift(-1)
-
-    df["dt_hours"] = (
-        df["next_time"] - df["time"]
-    ).dt.total_seconds() / 3600
-
-
-    basins=["NA", "EP", "WP", "SP", "NI", "SI"]
-    # Select eligible observations
-    clean_df = df.loc[
-        (df["global_wind_10min"] >= 15.8)
-        & (df["global_nature"] == "TS")
-        & (df["next_nature"].isin(["TS", "ET"]))
-        & (df["basin"].isin(basins))
-        & (df["dt_hours"] <= 6)  # temp fix
-    ].copy()
-
-    # Binary transition target
-    clean_df["et_transition"] = (
-        clean_df["next_nature"] == "ET"
-    ).astype("int8")
-
-    clean_df = clean_df.dropna(subset=["lat", "lon"])
-
-    # Read the reference environmental grid
-    with xr.open_dataset(
-        os.path.join(__location__, "Monthly_mean_SST.nc")
-    ) as ds:
-        latitudes = ds.latitude.values
-        longitudes = ds.longitude.values
-
-    # Sample actual historical environmental conditions
-    clean_df = _fill_environment(
-        df=clean_df,
-        latitudes=latitudes,
-        longitudes=longitudes,
-        base_dir=__location__,
-    )
-
-    return clean_df.sort_index()
 
 import numpy as np
 import pandas as pd
-
-from sklearn.model_selection import GroupShuffleSplit
-from sklearn.pipeline import make_pipeline
-from sklearn.compose import make_column_selector, make_column_transformer
-from sklearn.preprocessing import StandardScaler, OneHotEncoder
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (
-    confusion_matrix,
-    average_precision_score,
-    roc_auc_score,
-    brier_score_loss,
-)
+import xarray as xr
 from scipy.optimize import minimize
 
-def et_features(episode_df) -> pd.DataFrame:
-    """Extra-tropical transition features.
-    
-    Args:
-        episode_df : pd.DataFrame
-            Contains the episode dataframe of harmonized IBTRACS
-    
-    Returns:
-        pd.DataFrame
-        
-    Notes:
-        The features have been selected from a separate analysis
-        of the ET transition. 
-        
+# Patch goes under CODE/, independently of process working directory.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ET_TRANSITION_PATH = PROJECT_ROOT / "DATA" / "parameters" / "et_transition.json"
+FEATURE_NAMES = ("lat", "lat_above_25", "lat_above_35", "SST", "VWS")
+SCHEMA_VERSION = 1
+TS_THRESHOLD_MS = 15.84
+KT_TO_MS = 1852.0 / 3600.0
+
+
+def _decode(x):
+    if isinstance(x, (bytes, np.bytes_)):
+        return x.decode("utf-8", errors="replace").replace("\x00", "").strip().upper()
+    if x is None or pd.isna(x):
+        return ""
+    return str(x).replace("\x00", "").strip().upper()
+
+
+def _grid_nearest(values, targets, cyclic=False):
+    """Nearest lat/lon index. Handles descending latitude and 0/360 wrapping."""
+    v = np.asarray(values, dtype=float)
+    t = np.asarray(targets, dtype=float)
+    if v.ndim != 1 or len(v) < 2 or not np.isfinite(v).all():
+        raise ValueError("Invalid environmental grid coordinate")
+    if cyclic:
+        # Naive full distances would create an enormous storm-by-grid array.
+        start = float(v[0])
+        step = float(np.median(np.diff(v)))
+        if step <= 0 or not np.allclose(np.diff(v), step, rtol=0, atol=1e-5):
+            raise ValueError("Longitude grid must be increasing and regular")
+        return np.rint(((t - start) % 360.0) / step).astype(int) % len(v)
+    asc = v[0] < v[-1]
+    vv = v if asc else v[::-1]
+    pos = np.searchsorted(vv, t)
+    l = np.clip(pos - 1, 0, len(vv) - 1)
+    r = np.clip(pos, 0, len(vv) - 1)
+    idx = np.where(np.abs(vv[l] - t) <= np.abs(vv[r] - t), l, r)
+    return idx if asc else len(vv) - 1 - idx
+
+
+def _fill_environment(df, latitudes, longitudes, base_dir, *, variables=("SST", "VWS")):
+    """Sample ACTUAL year/month rasters, no climatological substitution."""
+    df = df.copy()
+    lat = df["lat"].to_numpy(float)
+    lon = df["lon"].to_numpy(float)
+    if not (np.isfinite(lat).all() and np.isfinite(lon).all()):
+        raise ValueError("Missing latitude/longitude in ET risk set")
+    ilat = _grid_nearest(latitudes, lat)
+    ilon = _grid_nearest(longitudes, lon, cyclic=True)
+    shape = (len(latitudes), len(longitudes))
+    yearly = Path(base_dir) / "env_yearly"
+    for stem in variables:
+        df[stem] = np.nan
+        output = np.full(len(df), np.nan)
+        for month, pos in df.groupby("time_month").indices.items():
+            path = yearly / f"{stem}_{month.year}_{month.month}.npy"
+            if not path.is_file():
+                raise FileNotFoundError(
+                    f"Missing actual historical ET environment: {path}"
+                )
+            grid = np.load(path, mmap_mode="r", allow_pickle=False)
+            if grid.shape != shape:
+                raise ValueError(f"{path}: expected shape {shape}, got {grid.shape}")
+            output[pos] = grid[ilat[pos], ilon[pos]]
+        df[stem] = output
+    return df
+
+
+def extract_transition_episodes(
+    ibtracs: xr.Dataset,
+    basins=("NA", "WP", "SI", "SP"),
+    *,
+    base_dir=PROJECT_ROOT,
+    max_gap_hours=6.0,
+    first_episode_only=True,
+    ts_threshold_ms=TS_THRESHOLD_MS,
+    fill_environment=True,
+    environment_variables=("SST", "VWS"),
+):
+    """Extract TS-strength risk intervals including terminal competing exits.
+
+    One record is the interval [time, next_time] starting while tropical and
+    at TS strength. y=1 iff next nature is ET; next TS/sub-TS, DS, SS, MX, NR
+    etc. are y=0, with censoring after this interval. A missing/gapped next
+    observation ends the eligible spell without inventing time at risk.
+
+    first_episode_only=True matches a simulator that stops on the first sub-TS
+    exit. Set False to estimate a hazard over all reintensification episodes.
     """
-    
-    lat = np.abs(episode_df["lat"].to_numpy(float))
+    if not (np.isfinite(max_gap_hours) and max_gap_hours > 0):
+        raise ValueError("max_gap_hours must be positive")
+    ds = ibtracs.isel(quadrant=0, drop=True) if "quadrant" in ibtracs.dims else ibtracs
+    required = ("sid", "basin", "lat", "lon", "global_nature", "global_wind_10min")
+    missing = [v for v in required if v not in ds]
+    if missing:
+        raise KeyError(f"Harmonized IBTrACS missing {missing}")
+    optional = [
+        "iso_time",
+        "time",
+        "track_type",
+        "global_nature_conflict",
+        "global_nature_explicit_et",
+        "global_nature_source",
+    ]
+    cols = list(required) + [v for v in optional if v in ds and v not in required]
+    df = ds[cols].to_dataframe().reset_index()
+    for col in ("sid", "basin", "global_nature", "track_type"):
+        if col in df:
+            df[col] = df[col].map(_decode)
+    if "track_type" in df:
+        df = df[df["track_type"].isin(("MAIN", ""))].copy()
+    # Prefer encoded actual datetimes; iso_time is robust for decode_times=False.
+    if "iso_time" in df:
+        df["time_obs"] = pd.to_datetime(df["iso_time"].map(_decode), errors="coerce")
+    elif "time" in df:
+        df["time_obs"] = pd.to_datetime(df["time"], errors="coerce")
+    else:
+        raise KeyError("Need iso_time or datetime time coordinate")
+    df = df.loc[df["basin"].isin([str(b).upper() for b in basins])]
+    df = df.dropna(subset=["time_obs", "lat", "lon", "sid"]).copy()
+    df = df[df["sid"] != ""].copy()  # preserve ET endpoint even if wind is missing
+    df = df.sort_values(["sid", "time_obs"]).drop_duplicates(["sid", "time_obs"])
+    threshold_kt = float(ts_threshold_ms) / KT_TO_MS
+    records = []
+    for sid, g in df.groupby("sid", sort=False):
+        g = g.reset_index(drop=True)
+        nat = g["global_nature"].to_numpy()
+        winds = g["global_wind_10min"].to_numpy(float)
+        times = g["time_obs"].to_numpy(dtype="datetime64[ns]")
+        active = (nat == "TS") & np.isfinite(winds) & (winds >= threshold_kt)
+        started = False
+        episode = 0
+        in_spell = False
+        for i in range(len(g) - 1):
+            if not active[i]:
+                if first_episode_only and started:
+                    break
+                in_spell = False
+                continue
+            if not in_spell:
+                started = True
+                episode += 1
+                in_spell = True
+            dt = float((times[i + 1] - times[i]) / np.timedelta64(1, "h"))
+            if not np.isfinite(dt) or dt <= 0 or dt > max_gap_hours:
+                if first_episode_only:
+                    break
+                in_spell = False
+                continue
+            next_nat = nat[i + 1]
+            # Include the competing-exit interval, then terminate risk set.
+            if next_nat == "ET":
+                reason = "ET"
+            elif next_nat != "TS":
+                reason = "other_status"
+            elif not active[i + 1]:
+                reason = "below_TS_or_missing_wind"
+            else:
+                reason = "continued"
+            row = g.iloc[i].to_dict()
+            row.update(
+                sid=sid,
+                episode=episode,
+                time=times[i],
+                next_time=times[i + 1],
+                next_nature=next_nat,
+                dt_hours=dt,
+                et_transition=int(reason == "ET"),
+                exit_reason=reason,
+            )
+            records.append(row)
+            if reason != "continued":
+                if first_episode_only:
+                    break
+                in_spell = False
+    if not records:
+        raise ValueError("No eligible tropical ET risk intervals")
+    out = pd.DataFrame(records)
+    out["time_month"] = pd.to_datetime(out["time"]).dt.to_period("M").dt.to_timestamp()
+    out = out.reset_index(drop=True)
+    if fill_environment:
+        reference = Path(base_dir) / "Monthly_mean_SST.nc"
+        with xr.open_dataset(reference) as ds_grid:
+            latitudes = ds_grid.latitude.values
+            longitudes = ds_grid.longitude.values
+        out = _fill_environment(
+            out, latitudes, longitudes, base_dir, variables=environment_variables
+        )
+    return out
 
-    return pd.DataFrame(
-        {
-            "lat": lat / 10,
-            "lat_above_25": np.maximum(lat - 25, 0) / 10,
-            "lat_above_35": np.maximum(lat - 35, 0) / 10,
-            "SST": episode_df["SST"].to_numpy(float),
-            "VWS": episode_df["VWS"].to_numpy(float),
-            "basin": episode_df["basin"],
-        },
-        index=episode_df.index,
-    )
 
-
-
-
-def fit_et_transition(transition_episodes : pd.DataFrame) -> dict:
-    """Fit the Log-Log ET transition model."""
-
-    et_df = et_features(transition_episodes)
-
-    # Prepare SKLearn scalers
-    cat_scaler = OneHotEncoder(handle_unknown="ignore")
-    num_scaler = StandardScaler()
-
-    preprocessing = make_column_transformer(
-        (num_scaler, make_column_selector(dtype_include=np.number)),
-        (cat_scaler, make_column_selector(dtype_include=object)),
-    )
-
-    X_fit = np.column_stack(
+def et_features(rows):
+    """Return 5 numerical features and the basin codes, without targets."""
+    if isinstance(rows, dict):
+        rows = pd.DataFrame([rows])
+    lat = np.abs(rows["lat"].to_numpy(dtype=float))
+    a = np.column_stack(
         [
-            np.ones(len(et_df)),
-            preprocessing.fit_transform(et_df),
+            lat / 10.0,
+            np.maximum(lat - 25.0, 0.0) / 10.0,
+            np.maximum(lat - 35.0, 0.0) / 10.0,
+            rows["SST"].to_numpy(float),
+            rows["VWS"].to_numpy(float),
         ]
     )
-    y_fit = et_df["et_transition"].to_numpy(dtype=int)
-    dt_fit = et_df["dt_hours"].to_numpy(dtype=float)
-
-    def neg_log_likelihood(beta) -> float:
-        log_hazard = X_fit @ beta
-        H = np.exp(np.clip(log_hazard + np.log(dt_fit), -30, 15))
-
-        # Stable log(1 - exp(-H))
-        log_p_et = np.log(-np.expm1(-H))
-
-        log_likelihood = np.where(y_fit == 1, log_p_et, -H)
-
-        ridge = 1e-4 * np.sum(beta[1:] ** 2)
-        return -log_likelihood.mean() + ridge
-
-    initial_rate = max(y_fit.mean() / dt_fit.mean(), 1e-8)
-    beta0 = np.zeros(X_fit.shape[1])
-    beta0[0] = np.log(initial_rate)
-
-    result = minimize(
-        neg_log_likelihood,
-        beta0,
-        method="L-BFGS-B",
+    return pd.DataFrame(a, columns=FEATURE_NAMES, index=rows.index).assign(
+        basin=[_decode(v) for v in rows["basin"]]
     )
 
+
+def _design(rows, params):
+    feat = et_features(rows)
+    x = feat[list(FEATURE_NAMES)].to_numpy(float)
+    basin = feat["basin"].to_numpy(object)
+    if not np.isfinite(x).all():
+        raise ValueError("ET model requires finite latitude, SST and VWS")
+    allowed = params["basins"]
+    invalid = sorted(set(basin) - set(allowed))
+    if invalid:
+        raise ValueError(f"ET is not calibrated for basin(s) {invalid}")
+    z = (x - np.asarray(params["mean"])) / np.asarray(params["scale"])
+    # All K categorical columns, centered to sum to zero. Joint ridge makes
+    # the otherwise redundant coefficient direction uniquely identified.
+    b = (basin[:, None] == np.asarray(allowed)[None, :]).astype(float)
+    b -= 1.0 / len(allowed)
+    return np.column_stack((np.ones(len(z)), z, b))
+
+
+def fit_et_transition(
+    transition_episodes: pd.DataFrame, *, ridge_features=1e-4, ridge_basins=1e-4
+):
+    """Fit pooled complementary-log-log model with regularized basin intercepts.
+
+    Keep event labels/dt separate from feature matrix; do not rebalance events.
+    Expects manually audited complete SST/VWS (no silent dropping of ET events).
+    """
+    if len(transition_episodes) == 0:
+        raise ValueError("ET fitting data empty")
+    y = transition_episodes["et_transition"].to_numpy(dtype=int)
+    dt = transition_episodes["dt_hours"].to_numpy(dtype=float)
+    if not np.isin(y, [0, 1]).all() or y.sum() == 0:
+        raise ValueError("Need binary y with at least one ET transition")
+    if not (np.isfinite(dt).all() and (dt > 0).all()):
+        raise ValueError("Invalid dt_hours for ET fitting")
+    feat = et_features(transition_episodes)
+    raw = feat[list(FEATURE_NAMES)].to_numpy(float)
+    basin = feat["basin"].to_numpy(object)
+    if not np.isfinite(raw).all():
+        raise ValueError(
+            "ET features contain NaN/Inf: audit excluded rows before fitting"
+        )
+    basins = sorted(set(basin))
+    if len(basins) < 1:
+        raise ValueError("No basins")
+    mean = raw.mean(axis=0)
+    scale = raw.std(axis=0)
+    scale = np.where(scale > 1e-10, scale, 1.0)
+    params = {
+        "schema_version": SCHEMA_VERSION,
+        "link": "complementary_log_log",
+        "event": "first_TS_strength_to_ET",
+        "feature_names": list(FEATURE_NAMES),
+        "mean": mean.tolist(),
+        "scale": scale.tolist(),
+        "basins": basins,
+        "ridge_features": float(ridge_features),
+        "ridge_basins": float(ridge_basins),
+        "n_intervals": int(len(y)),
+        "n_events": int(y.sum()),
+        "time_unit": "hours",
+        "SST_units": "same_as_env_yearly_SST",
+        "VWS_units": "same_as_env_yearly_VWS",
+        "ts_threshold_ms": TS_THRESHOLD_MS,
+    }
+    X = _design(transition_episodes, params)
+    n_num = len(FEATURE_NAMES)
+    log_dt = np.log(dt)
+
+    def objective(beta):
+        logH = np.clip(X @ beta + log_dt, -50, 20)
+        H = np.exp(logH)
+        log_event = np.log(-np.expm1(-H))
+        nll = -np.where(y == 1, log_event, -H).mean()
+        p = ridge_features * np.sum(beta[1 : 1 + n_num] ** 2) + ridge_basins * np.sum(
+            beta[1 + n_num :] ** 2
+        )
+        return nll + p
+
+    beta0 = np.zeros(X.shape[1])
+    beta0[0] = np.log(max(y.mean() / dt.mean(), 1e-10))
+    result = minimize(
+        objective, beta0, method="L-BFGS-B", options={"maxiter": 2000, "ftol": 1e-12}
+    )
     if not result.success:
-        raise RuntimeError(result.message)
+        raise RuntimeError(f"ET fitting failed: {result.message}")
+    params["beta"] = result.x.tolist()
+    params["loss"] = float(result.fun)
+    return params
 
-    beta = result.x
 
-    return {
-        "beta" : result.x,
-        "scaler" : preprocessing,
+def predict_et_probability(X_raw, dt_hours, params):
+    """P(ET in next dt_hours | currently TS strength), always 1-D array.
+
+    Input can be a pandas dataframe, or a single dict with keys
+    lat, SST, VWS, basin. No hidden unit conversions or fallback for basins.
+    """
+    if params.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("Unsupported ET parameter schema")
+    X = _design(X_raw, params)
+    dt = np.broadcast_to(np.asarray(dt_hours, dtype=float), (len(X),))
+    if not (np.isfinite(dt).all() and (dt >= 0).all()):
+        raise ValueError("dt_hours must be finite and nonnegative")
+    beta = np.asarray(params["beta"], dtype=float)
+    if X.shape[1] != len(beta):
+        raise ValueError("ET model coefficient dimension mismatch")
+    rate = np.exp(np.clip(X @ beta, -50, 20))
+    return -np.expm1(-dt * rate)
+
+
+def save_et_transitions(et_model: dict, et_model_path=DEFAULT_ET_TRANSITION_PATH):
+    """Save numerical coefficients + scaler + basin encoding as portable JSON."""
+    path = Path(et_model_path)
+    if path.suffix.lower() != ".json":
+        raise ValueError("ET model is JSON; use a .json filename")
+    if et_model.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("Invalid ET model schema")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(et_model, indent=2, allow_nan=False), encoding="utf-8")
+    return path
+
+
+def load_et_transitions(et_model_path=DEFAULT_ET_TRANSITION_PATH):
+    path = Path(et_model_path)
+    model = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        model.get("schema_version") != SCHEMA_VERSION
+        or model.get("link") != "complementary_log_log"
+    ):
+        raise ValueError("Incompatible ET model")
+    if model.get("feature_names") != list(FEATURE_NAMES):
+        raise ValueError("ET feature schema mismatch")
+    expected = 1 + len(FEATURE_NAMES) + len(model["basins"])
+    if len(model["beta"]) != expected:
+        raise ValueError("ET coefficient dimension mismatch")
+    return model
+
+
+class ETTransitionPredictor:
+    """Lightweight scalar predictor for the simulator's innermost time loop."""
+
+    def __init__(self, params):
+        if params.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError("Incompatible ET model")
+        self.basins = tuple(params["basins"])
+        self.mean = np.asarray(params["mean"], float)
+        self.scale = np.asarray(params["scale"], float)
+        beta = np.asarray(params["beta"], float)
+        k = len(self.basins)
+        if beta.size != 1 + len(FEATURE_NAMES) + k:
+            raise ValueError("ET model coefficient dimension mismatch")
+        self.slopes = beta[1 : 1 + len(FEATURE_NAMES)] / self.scale
+        # Precompute the standardized intercept and centered basin contrasts.
+        baseline = beta[0] - np.dot(self.mean, self.slopes)
+        offsets = beta[1 + len(FEATURE_NAMES) :]
+        self.log_intercepts = {
+            basin: float(baseline + offsets[i] - offsets.mean())
+            for i, basin in enumerate(self.basins)
         }
 
-def predict_et_probability(X_raw : pd.DataFrame, dt_hours : float, params : dict) -> float:
-    """Predict the Extra-Tropical transition based on the fitted ET model."""
-    et_df = et_features(X_raw)
-
-    scaler = params["scaler"]
-    X_pred = np.column_stack(
+    def probability(self, *, basin, lat, sst, vws, dt_hours=3.0):
+        if basin not in self.log_intercepts:
+            raise ValueError(f"ET not calibrated for basin {basin!r}")
+        x = np.asarray(
             [
-                np.ones(len(et_df)),
-                scaler.transform(et_df),
-            ]
+                abs(lat) / 10.0,
+                max(abs(lat) - 25, 0) / 10.0,
+                max(abs(lat) - 35, 0) / 10.0,
+                sst,
+                vws,
+            ],
+            dtype=float,
         )
-
-    rate = np.exp(np.clip(X_pred @ params["beta"], -30, 15))
-    return -np.expm1(-dt_hours * rate)
-
-# Need to add load/save the dict from fit_et_transition
-
-def save_et_transitions(et_models : dict, et_model_path : Path) -> None:
-    
-
-    for i in et_models print("....")
-
-
-
-
-
-    
+        if not (np.isfinite(x).all() and np.isfinite(dt_hours) and dt_hours >= 0):
+            raise ValueError("Nonfinite ET predictors or invalid dt")
+        rate = np.exp(
+            np.clip(self.log_intercepts[basin] + np.dot(self.slopes, x), -50, 20)
+        )
+        return float(-np.expm1(-dt_hours * rate))
