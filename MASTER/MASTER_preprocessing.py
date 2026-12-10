@@ -47,7 +47,7 @@ dir_path = __location__
 ) = import_data.input_data("input.dat")
 
 require_geography()  # Fail before hours of preprocessing if mask files are missing
-TC_file = "IBTrACS." + str(period[0]) + "_" + str(period[1]) + "v04r01.nc"
+TC_file = "IBTrACS." + str(period[0]) + "_" + str(period[1]) + "v04r01_harmonized.nc"
 print("********************************")
 data = xr.open_dataset(os.path.join(__location__, TC_file), decode_times=False)
 
@@ -62,32 +62,40 @@ df1 = data.to_dataframe()[
         "subbasin",
         "name",
         "iso_time",
-        "wmo_wind",
-        "wmo_agency",
-        "wmo_pres",
+        "global_wind_10min",
+        "global_pres",
         "track_type",
         "main_track_sid",
-        "dist2land",
+        "signed_dist2land",
         "landfall",
-        "usa_sshs",
-        "usa_rmw",
+        "global_nature",
+        "global_rmw",
     ]
 ]
 
 
-df1["wind_ms"] = [
-    preprocessing.convert_wind_speed(w * 0.51444444, _decode_agency(a))
-    for w, a in zip(df1["wmo_wind"], df1["wmo_agency"])
-]
-df1 = df1.loc[df1["wind_ms"] >= preprocessing.TS_THRESHOLD_MS]
+df1 = df1.loc[df1["global_wind_10min"] >= preprocessing.TS_THRESHOLD_MS]
 
 nyear = []
 for basin in [b"EP", b"NA", b"NI", b"SI", b"SP", b"WP"]:
     nyear.append(len(np.unique(df1[df1["basin"] == basin]["season"].values)))
 years = np.unique(data.season.values)
 print("number of years: ", len(years), "from", years[0], "to", years[-1])
+
 preprocessing.extract_data(data, int(years[-1]))
 print("extract_data done")
+
+
+# Fit the ET transition component
+print("*********************************")
+import CODE.et_transition as et_transition
+transition_episodes = et_transition.extract_transition_episodes(ibtracs = data)
+et_basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
+et_transition_models = et_transition.fit_et_transition(transition_episodes, et_basins)
+et_transition.save_et_transitions(et_transition_models, DEFAULT_ET_TRANSITION_PATH)
+
+
+print("ET transition fitted basinwide")
 
 # Fit STORM-L against the SAME IBTrACS dataset used for other coefficients.
 # The precomputed land-fraction NetCDF must exist before this step.
@@ -205,3 +213,4 @@ if PRESSURE_BACKEND == "legacy":
     print("legacy two-piece-normal residuals validated")
 else:
     print("Legacy two-piece-normal diagnostics skipped for M0 Student-t AR(1)")
+
