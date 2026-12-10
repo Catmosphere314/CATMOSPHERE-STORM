@@ -19,7 +19,7 @@ Performance notes:
   - RMAX_PRESSURE.npy loaded once into module-level cache
   - Grid index lookups replaced with O(1) arithmetic on regular grids
     (was: np.abs(array - val).argmin() creating temporary arrays)
-  All physics, branching, and output formats are identical to the original.
+  ET V1: tests a terminal ET hazard and adds an is_et output flag.
 """
 
 import numpy as np
@@ -30,6 +30,8 @@ from scipy.stats import truncnorm
 from collections import OrderedDict
 from scipy.spatial import cKDTree
 import math
+import hashlib
+import warnings
 import sys
 import os
 from functools import lru_cache
@@ -40,6 +42,7 @@ from CODE.decay import (
     DEFAULT_DECAY_PARAMETERS_PATH,
 )
 from CODE.land_fraction import get_land_fraction
+from CODE.et_transition import ETTransitionPredictor, load_et_transitions
 
 __location__ = os.path.realpath(os.getcwd())
 dir_path = __location__
@@ -66,6 +69,62 @@ def _get_storm_l_parameters():
 
 # Track model uses 3-hour steps. Historical calibration uses observed dt.
 _SYNTHETIC_STEP_HOURS = 3.0
+_ET_BASINS = ("NA", "WP", "SI", "SP")
+
+
+@lru_cache(maxsize=1)
+def _get_et_predictor():
+    """Load the fitted JSON once per worker."""
+    return ETTransitionPredictor(load_et_transitions())
+
+
+def _new_et_rng(basin, year, storm_number):
+    """Dedicated, deterministic RNG without consuming global/M0 draws."""
+    state = np.random.get_state()
+    h = hashlib.blake2b(digest_size=16, person=b"STORM-ET")
+    h.update(state[1].tobytes())
+    h.update(f"{state[2]}:{basin}:{year}:{storm_number}".encode())
+    return np.random.default_rng(int.from_bytes(h.digest(), "little"))
+
+
+def _append_et_endpoint(
+    TC_data,
+    *,
+    year,
+    month,
+    storm_number,
+    step,
+    basin_idx,
+    lat,
+    lon,
+    landfall,
+    Penv_field,
+    env_year,
+):
+    """Record the first ET fix, without simulating post-tropical intensity."""
+    j, k = _lat_to_idx(lat), _lon_to_idx(lon)
+    penv = float(Penv_field[j, k])
+    distance = 0.0 if landfall == 1 else distance_from_coast(lon, lat)
+    TC_data.append(
+        [
+            year,
+            month,
+            storm_number,
+            step,
+            basin_idx,
+            lat,
+            lon,
+            np.nan,
+            np.nan,
+            np.nan,
+            -1,
+            landfall,
+            round(distance, 1),
+            round(penv, 1) if np.isfinite(penv) else np.nan,
+            int(env_year) if env_year is not None else -1,
+            1,  # is_et
+        ]
+    )
 
 
 def _get_pressure_backend():
@@ -425,9 +484,12 @@ def add_parameters_to_TC_data(
        12  dist_to_coast (km)
        13  penv (hPa) — environmental pressure at (lat, lon)
        14  env_year — historical year used for environmental fields (-1 if N/A)
+       15  is_et (0=tropical, 1=terminal ET marker)
     """
-    rmax_list = Add_Rmax(pressure_list)
     x = min(len(landfallfull), len(lijst))
+    if x == 0:
+        return TC_data
+    rmax_list = Add_Rmax(pressure_list)
 
     _env_year_val = int(env_year) if env_year is not None else -1
 
@@ -498,6 +560,7 @@ def add_parameters_to_TC_data(
                 round(float(dist_arr[l]), 1),
                 round(float(penv_arr[l]), 1),
                 _env_year_val,
+                0,  # is_et
             ]
         )
 
@@ -545,6 +608,7 @@ def TC_pressure(
     phase=None,
     month_phases=None,
     env_years=None,
+    enable_et=True,
 ):
     """
     Calculate TC pressure along synthetic tracks.
@@ -554,7 +618,10 @@ def TC_pressure(
     env_years : dict {month: year} or None
         If set, each storm uses the historical year assigned to its genesis
         month for loading environmental fields (VWS/RH/PI/MSLP).
-        Falls back to phase-mean if year-specific file is not found.
+        M0/ET require year-specific fields when a source year is selected.
+    enable_et : bool
+        Sample the fitted hazard on eligible TS-strength intervals.
+        The output always includes a final numeric is_et flag.
     """
     idx = _BASIN_IDX[basin]
     lat0, lat1, lon0, lon1 = _BASIN_BOUNDS[basin]
@@ -569,6 +636,17 @@ def TC_pressure(
     # (once per year). Acceptable cost — not the bottleneck.
     backend = _get_pressure_backend()
     m0_model = _get_m0_model(basin) if backend == "m0_student_ar1" else None
+    et_model = None
+    if enable_et and basin in _ET_BASINS:
+        predictor = _get_et_predictor()
+        if basin in predictor.basins:
+            et_model = predictor
+        else:
+            warnings.warn(
+                f"ET model not fitted for {basin}; ET disabled", RuntimeWarning
+            )
+    missing_et_sst = 0
+    missing_et_sst_land = 0
     JM_pressure = (
         np.load(
             os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy"),
@@ -598,6 +676,10 @@ def TC_pressure(
         vmax = 0
         count = 0
         p = np.nan
+        pressure_list, wind_list = [], []
+        et_rng = (
+            _new_et_rng(basin, year, storm_number) if et_model is not None else None
+        )
         decay_state = None  # per-storm landfall episode, reset after re-entry
         # Independent innovation state and RNG per physical cyclone.
         previous_m0_error = None
@@ -635,7 +717,9 @@ def TC_pressure(
             effective_phase = normalize_phase(month_phases[month])
         ph_code = phase_code(effective_phase) if effective_phase is not None else 1
 
-        strict_year = backend == "m0_student_ar1" and env_year is not None
+        strict_year = (
+            backend == "m0_student_ar1" or et_model is not None
+        ) and env_year is not None
         Penv_field = _load_field_cached(
             "Monthly_mean_MSLP",
             month,
@@ -664,6 +748,22 @@ def TC_pressure(
             env_year=env_year,
             strict_year=strict_year,
         )
+
+        SST_field = None
+        if et_model is not None:
+            SST_field = _load_field_cached(
+                "Monthly_mean_SST",
+                month,
+                phase=effective_phase,
+                env_year=env_year,
+                strict_year=strict_year,
+            )
+            for field_name, field in (("SST", SST_field), ("VWS", VWS_field)):
+                if field is None or field.shape != (721, 1440):
+                    raise ValueError(
+                        f"ET {field_name} missing or invalid grid: "
+                        f"{basin} {env_year=} {month=}; expected (721,1440)"
+                    )
 
         constants_pressure = (
             np.asarray(JM_pressure[idx][month]) if backend == "legacy" else None
@@ -714,8 +814,87 @@ def TC_pressure(
             lat_dummy = _lat_to_idx(lat)
             lon_dummy = _lon_to_idx(lon)
 
+            # Test the interval (i-1 -> i), using covariates at i-1.
+            # An out-of-basin next fix is a competing exit (existing convention).
+            if (
+                et_model is not None
+                and i > 0
+                and np.isfinite(p)
+                and p >= p_threshold
+                and vmax >= wind_threshold
+                and lat0 <= lat <= lat1
+                and lon0 <= lon <= lon1
+            ):
+                prev_lat, prev_lon = latfull[i - 1], lonfull[i - 1]
+                j, k = _lat_to_idx(prev_lat), _lon_to_idx(prev_lon)
+                sst = float(SST_field[j, k])
+                vws = float(VWS_field[j, k])
+                if not np.isfinite(sst):
+                    # Same complete-case support as ET fitting. Do not invent SST.
+                    if landfallfull[i - 1] == 1:
+                        missing_et_sst_land += 1
+                    else:
+                        missing_et_sst += 1
+                elif not np.isfinite(vws):
+                    raise ValueError(
+                        f"Invalid ET VWS at ({prev_lat}, {prev_lon}), "
+                        f"{basin} {env_year=} {month=}"
+                    )
+                else:
+                    theta = et_model.probability(
+                        basin=basin,
+                        lat=float(prev_lat),
+                        sst=sst,
+                        vws=vws,
+                        dt_hours=_SYNTHETIC_STEP_HOURS,
+                    )
+                    if et_rng.random() < theta:
+                        TC_data = add_parameters_to_TC_data(
+                            pressure_list,
+                            wind_list,
+                            latfull,
+                            lonfull,
+                            year,
+                            storm_number,
+                            month,
+                            basin,
+                            landfallfull,
+                            pressure_list,
+                            TC_data,
+                            idx,
+                            Penv_field=Penv_field,
+                            env_year=env_year,
+                        )
+                        _append_et_endpoint(
+                            TC_data,
+                            year=year,
+                            month=month,
+                            storm_number=storm_number,
+                            step=i,
+                            basin_idx=idx,
+                            lat=lat,
+                            lon=lon,
+                            landfall=landfall,
+                            Penv_field=Penv_field,
+                            env_year=env_year,
+                        )
+                        break  # no tropical pressure/decay/RMW update at i
+
             Penv = Penv_field[lat_dummy, lon_dummy]
+
             if backend == "m0_student_ar1" and not (np.isfinite(Penv) and Penv > 0):
+                print(lat_dummy, lon_dummy)
+                print(Penv)
+                print(Penv_field)
+                import matplotlib.pyplot as plt
+
+                plt.imshow(Penv_field)
+                plt.savefig(
+                    "/home/mbaldacchino/data/Penv_field.png",
+                    dpi=300,
+                    bbox_inches="tight",
+                )
+                plt.show()
                 raise ValueError(f"Invalid MSLP at ({lat}, {lon}), month={month}")
 
             if lat0 <= lat <= lat1 and lon0 <= lon <= lon1:
@@ -1000,4 +1179,10 @@ def TC_pressure(
                 env_year=env_year,
             )
 
+    if missing_et_sst or missing_et_sst_land:
+        warnings.warn(
+            f"{basin} year={year}: ET hazard skipped for missing SST at "
+            f"{missing_et_sst} offshore and {missing_et_sst_land} inland intervals",
+            RuntimeWarning,
+        )
     return TC_data
