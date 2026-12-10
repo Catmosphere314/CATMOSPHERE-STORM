@@ -244,7 +244,12 @@ def _run_single_job_historical(
     else:
         outpath = os.path.join(__location__, outdir, out)
     if len(TC_data) > 0:
-        TC_data = np.nan_to_num(TC_data, nan=0.0)
+        tropical = TC_data[:, -1] == 0
+
+        TC_data[tropical] = np.nan_to_num(
+            TC_data[tropical],
+            nan=0.0,
+        )
         np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
     if genesis_mode == "GLM":
         _write_scenario_sidecars(outpath, scenario_records)
@@ -496,7 +501,12 @@ def _run_single_job_forecast(
     else:
         outpath = os.path.join(__location__, outdir + "/" + out)
     if len(TC_data) > 0:
-        TC_data = np.nan_to_num(TC_data, nan=0.0)
+        tropical = TC_data[:, -1] == 0
+
+        TC_data[tropical] = np.nan_to_num(
+            TC_data[tropical],
+            nan=0.0,
+        )
         np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
     if genesis_mode == "GLM":
         _write_scenario_sidecars(outpath, scenario_records)
