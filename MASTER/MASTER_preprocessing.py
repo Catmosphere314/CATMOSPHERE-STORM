@@ -28,6 +28,12 @@ from CODE.decay import (
     DEFAULT_DECAY_PARAMETERS_PATH,
     _decode_agency,
 )
+from CODE.et_transition import (
+    extract_transition_episodes,
+    fit_et_transition,
+    save_et_transitions,
+    DEFAULT_ET_TRANSITION_PATH,
+)
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX FOR MASTER FOLDER?
 dir_path = __location__
@@ -88,12 +94,21 @@ print("extract_data done")
 
 # Fit the ET transition component
 print("*********************************")
-import CODE.et_transition as et_transition
-transition_episodes = et_transition.extract_transition_episodes(ibtracs = data)
-et_basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
-et_transition_models = et_transition.fit_et_transition(transition_episodes, et_basins)
-et_transition.save_et_transitions(et_transition_models, DEFAULT_ET_TRANSITION_PATH)
+et_intervals = extract_transition_episodes(
+    data,
+    basins=["NA", "WP", "SI", "SP"],
+    base_dir=__location__,
+    max_gap_hours=6,
+    first_episode_only=True,
+)
 
+missing = et_intervals[["SST", "VWS"]].isna().any(axis=1)
+
+print("Excluded intervals:", missing.sum())
+print("Excluded ET events:", et_intervals.loc[missing, "et_transition"].sum())
+
+et_params = fit_et_transition(et_intervals.loc[~missing])
+save_et_transitions(et_params, DEFAULT_ET_TRANSITION_PATH)
 
 print("ET transition fitted basinwide")
 
