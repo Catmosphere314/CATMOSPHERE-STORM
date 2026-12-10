@@ -1,7 +1,8 @@
 """Read STORM/CATMOSPHERE output and convert to CLIMADA TCTracks.
 
 Accepted numeric TXT schemas: legacy 13 columns, 15 columns with environmental
-pressure, and 20 columns with climate-scenario provenance.  Where present,
+pressure, and 20 columns with climate-scenario provenance. New 16/21-column
+files append the is_et flag.  Where present,
 ``<filename>.columns.json`` must match the column count and base-field order.
 """
 
@@ -79,17 +80,23 @@ def _n_columns(path):
 
 
 def read_storm_table(path: str | Path) -> pd.DataFrame:
-    """Strictly load original 13-, revised 15-, or scenario-rich 20-column TXT.
+    """Strictly load 13/15/20-column legacy and 16/21-column ET-aware TXT.
 
     Raises for unknown or mismatched layouts rather than allowing Pandas to
     silently move leftmost columns into a MultiIndex.
     """
     path = Path(path)
     width = _n_columns(path)
-    schemas = {13: STORM_COLUMNS_13, 15: STORM_COLUMNS_15, 20: STORM_COLUMNS_20}
+    schemas = {
+        13: STORM_COLUMNS_13,
+        15: STORM_COLUMNS_15,
+        20: STORM_COLUMNS_20,
+        16: STORM_COLUMNS_15 + ["is_et"],
+        21: STORM_COLUMNS_20 + ["is_et"],
+    }
     if width not in schemas:
         raise ValueError(
-            f"{path.name}: {width} columns; expected 13, 15 or 20. "
+            f"{path.name}: {width} columns; expected 13, 15, 16, 20 or 21. "
             "Inspect the TXT and its .columns.json sidecar."
         )
 
@@ -102,24 +109,45 @@ def read_storm_table(path: str | Path) -> pd.DataFrame:
                 f"{path.name}: {width} TXT columns but "
                 f"{len(provided_schema)} sidecar entries"
             )
-        if width == 20 and provided_schema != _GENERATOR_COLUMNS:
+        expected_schema = {
+            20: _GENERATOR_COLUMNS,
+            16: _GENERATOR_COLUMNS[:15] + ["is_et"],
+            21: _GENERATOR_COLUMNS + ["is_et"],
+        }.get(width)
+        if expected_schema is not None and provided_schema != expected_schema:
             raise ValueError(
-                f"{sidecar.name}: unrecognized 20-column ordering. "
+                f"{sidecar.name}: unrecognized column ordering. "
                 "Update the reader instead of silently shifting columns."
             )
 
     # index_col=False prevents implicit index reconstruction; exact width is
     # checked above, and all values should be numeric from np.savetxt.
     df = pd.read_csv(path, header=None, names=schemas[width], index_col=False)
-    if len(df.columns) != width or (width == 20 and df.isna().any().any()):
+    if len(df.columns) != width:
         raise ValueError(f"Invalid or inconsistent STORM file: {path}")
     for col in df.columns:
         df[col] = pd.to_numeric(df[col], errors="raise")
+    if width == 20 and df.isna().any().any():
+        raise ValueError(f"Invalid or inconsistent STORM file: {path}")
+    if "is_et" in df:
+        if not df["is_et"].isin([0, 1]).all():
+            raise ValueError("Invalid ET flag")
+        et = df["is_et"] == 1
+        if df.loc[~et].isna().any().any():
+            raise ValueError("Missing values in tropical rows")
+        if not df.loc[et, ["pres", "wind", "rmw"]].isna().all().all():
+            raise ValueError("ET endpoints must not contain simulated intensity/size")
+        groups = df.groupby(["year", "tc_num"], sort=False)
+        last_step = groups["time_delta"].transform("max")
+        if (et & (df["time_delta"] != last_step)).any() or groups["is_et"].sum().gt(
+            1
+        ).any():
+            raise ValueError("ET marker must be the unique final fix of its storm")
     return df
 
 
 def from_simulations_storm_mod(path, years=None) -> TCTracks:
-    """Create CLIMADA tracks from 13-, 15-, or 20-column STORM TXT files.
+    """Create tropical CLIMADA tracks, excluding terminal ET marker rows.
 
     Years are synthetic scenario labels, not actual historical years. For
     forecast output, the 20-column metadata is retained on each track.
@@ -127,6 +155,8 @@ def from_simulations_storm_mod(path, years=None) -> TCTracks:
     """
     basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
     tracks_df = read_storm_table(path)
+    if "is_et" in tracks_df:
+        tracks_df = tracks_df.loc[tracks_df["is_et"] == 0].copy()
     if years is not None:
         tracks_df = tracks_df[tracks_df["year"].isin(years)].copy()
 
@@ -216,6 +246,8 @@ def add_p_env(path_to_file: str | Path, tracks: TCTracks) -> TCTracks:
     ):
         return tracks
     raw = read_storm_table(path_to_file)
+    if "is_et" in raw:
+        raw = raw.loc[raw["is_et"] == 0].copy()
     if "pressure_env" not in raw:
         raise ValueError("File has no environmental pressure column")
     lookup = {
