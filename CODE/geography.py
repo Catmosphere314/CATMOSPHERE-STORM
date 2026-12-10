@@ -13,6 +13,7 @@ import numpy as np
 GEOGRAPHY_DIR = Path(__file__).resolve().parents[1] / "geography"
 LAND_MASK_PATH = GEOGRAPHY_DIR / "osm_land_0p01_packed.npy"
 LAND_FRACTION_PATH = GEOGRAPHY_DIR / "osm_landfrac_r100_0p05.npy"
+LAND_DIST_PATH = GEOGRAPHY_DIR / "osm_distland_0p05.npy"
 BINARY_RESOLUTION = 0.01
 FRACTION_RESOLUTION = 0.05
 
