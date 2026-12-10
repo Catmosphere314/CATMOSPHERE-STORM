@@ -194,15 +194,14 @@ def extract_data(data, final_year):
     first_times = np.char.strip(first_times)
 
     years = pd.to_datetime(first_times, errors="coerce").year.to_numpy()
-    wind = data.wmo_wind.values
-    wind = wind * 0.51444444  # convert from knots to m/s
-    pres = data.wmo_pres.values
+    wind = data.global_wind_10min.values
+    pres = data.global_pres.values
     time = data.time.values
     latitude = data.lat.values
     longitude = data.lon.values
-    rmax = data.usa_rmw.values * 1.85200  # convert from nm to km
+    rmax = data.global_rmw.values  # convert from nm to km
     wmo_agency = data.wmo_agency.values
-    nature = data.nature.values
+    nature = data.global_nature.values
 
     """Create a npy list for each of the items"""
     latlist = {i: [] for i in range(len(years))}
@@ -219,18 +218,13 @@ def extract_data(data, final_year):
         if years[i] < (final_year + 1):
             idx = [x for x, v in enumerate(wmo_agency[i]) if len(v) > 1.0]
             if len(idx) > 0:  # there is data on wind speed and associated agency.
-                # Note that if the wind list solely consists of 'nan',there would be no associated agency.
-                # And that if there is a wind reading, there is also an associated agency.
-                wind_conv = convert_wind_speed(
-                    wind[i], wmo_agency[i][idx[0]].decode("utf-8")
-                )
 
                 if (
-                    np.all(np.isnan(wind_conv)) == False
-                    and np.nanmax(wind_conv) >= TS_THRESHOLD_MS
+                    np.all(np.isnan(wind[i])) == False
+                    and np.nanmax(wind[i]) >= TS_THRESHOLD_MS
                 ):
                     """We consider the timesteps between the first and the last moment of maximum wind speed > 18 m/s (equal to a tropical storm)"""
-                    ind = [x for x, v in enumerate(wind_conv) if v >= TS_THRESHOLD_MS]
+                    ind = [x for x, v in enumerate(ind[i]) if v >= TS_THRESHOLD_MS]
                     nature_list = [x.decode("utf-8") for x in nature[i]]
 
                     if "ET" in nature_list:
@@ -282,7 +276,7 @@ def extract_data(data, final_year):
 
                                 lonlist[i].append(longitude[i][j])
                                 timelist[i].append(round(time[i][j], 3))
-                                windlist[i].append(wind_conv[j])
+                                windlist[i].append(wind[j])
                                 preslist[i].append(pres[i][j])
                                 rmaxlist[i].append(rmax[i][j])
                                 j_idx = j_idx + 1
