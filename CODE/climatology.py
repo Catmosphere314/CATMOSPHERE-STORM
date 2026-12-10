@@ -25,7 +25,10 @@ from CODE.siena_utils import (
 )
 from pathlib import Path
 from CODE.harmonize_ibtracs import IBTrACSHarmonizer
+from CODE.geography import LAND_DIST_PATH
 import pathlib
+import json
+
 
 
 def _get_ibtracs(url, local_path, file_name):
@@ -318,6 +321,75 @@ def _download_profile_data(dir_data, year_list):
             out,
         )
 
+
+
+def add_signed_dist2land(
+    ds: xr.Dataset,
+    source=LAND_DIST_PATH,
+    lat_name: str = "lat",
+    lon_name: str = "lon",
+    var_name: str = "signed_dist2land",
+) -> xr.Dataset:
+    """Assign signed distance to land (km) to an xarray Dataset."""
+
+    source = Path(source)
+
+    meta = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
+
+    if not meta.get("signed", False):
+        raise ValueError("Source raster must contain signed distances")
+
+    resolution = meta["grid"]["resolution_deg"]
+
+    # Load raster without reading the entire file into RAM.
+    raster = np.load(source, mmap_mode="r")
+
+    ny, nx = raster.shape
+
+    # Support both paired coordinates and independent dimensions.
+    lat, lon = xr.broadcast(ds[lat_name], ds[lon_name])
+
+    lat_values = lat.to_numpy()
+    lon_values = lon.to_numpy()
+
+    valid = (
+        np.isfinite(lat_values)
+        & np.isfinite(lon_values)
+        & (lat_values >= -90)
+        & (lat_values <= 90)
+    )
+
+    values = np.full(lat_values.shape, np.nan, dtype=np.float32)
+
+    # Latitude indices.
+    i = np.floor((lat_values[valid] + 90.0) / resolution).astype(np.int64)
+
+    # Longitude indices, accounting for both longitude conventions.
+    j = np.floor((lon_values[valid] % 360.0) / resolution).astype(np.int64)
+
+    i = np.clip(i, 0, ny - 1)
+    j = np.clip(j, 0, nx - 1)
+
+    # Vectorized, paired indexing.
+    values[valid] = raster[i, j]
+
+    return ds.assign(
+        {
+            var_name: (
+                lat.dims,
+                values,
+                {
+                    "long_name": "Signed distance to land",
+                    "units": "km",
+                    "sign_convention": "negative inland, positive offshore",
+                    "source": meta["source"],
+                    "source_resolution_deg": resolution,
+                    "sampling_method": "nearest",
+                },
+            )
+        }
+    )
+
 def climatology_data(year):
     """Download the necessary data if not yet in local."""
 
@@ -372,6 +444,11 @@ def climatology_data(year):
             storm=np.flatnonzero(mask)
         )
 
+        # Computes the distance to land
+        filtered_cyclones = add_signed_dist2land(filtered_cyclones)
+
+        
+
         # IBTRACS Harmonizer for filling missing winds and harmonize to 10-min sustained winds
         h = IBTrACSHarmonizer(
             wind_method="kk",  # also test "nominal"
@@ -385,7 +462,7 @@ def climatology_data(year):
             two_sided_method="ar1",  # alternative: "innovation"
             original_only=True,  # fitting constraints
             anchor_original_only=False,  # require O at anchors if True
-            exposure="marine",  # no signed coastline distance yet
+            exposure="auto",  # no signed coastline distance yet
             pressure_method="priority",
         )
 
