@@ -11,15 +11,11 @@ import numpy as np
 import xarray as xr
 from pathlib import Path
 import os
-from CODE.preprocessing import convert_wind_speed, _decode_agency, _nearest_indices
+from CODE.preprocessing import _nearest_indices
 
 DEFAULT_ET_TRANSITION_PATH = Path(__file__).parent.parent / "DATA" / "ET_TRANSITIONS.npz"
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
 dir_path = __location__
-
-et_basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
-et_transition_models = et_transition.fit_et_transition(transition_episodes, et_basins)
-et_transition.save_et_transitions(et_transition_models, DEFAULT_ET_TRANSITION_PATH)
 
 
 def _fill_environment(
@@ -202,16 +198,126 @@ def extract_transition_episodes(ibtracs : xr.Dataset, basins : list[int]) -> pd.
 
     return clean_df.sort_index()
 
+import numpy as np
+import pandas as pd
+
+from sklearn.model_selection import GroupShuffleSplit
+from sklearn.pipeline import make_pipeline
+from sklearn.compose import make_column_selector, make_column_transformer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    confusion_matrix,
+    average_precision_score,
+    roc_auc_score,
+    brier_score_loss,
+)
+from scipy.optimize import minimize
+
+def et_features(episode_df) -> pd.DataFrame:
+    """Extra-tropical transition features.
+    
+    Args:
+        episode_df : pd.DataFrame
+            Contains the episode dataframe of harmonized IBTRACS
+    
+    Returns:
+        pd.DataFrame
+        
+    Notes:
+        The features have been selected from a separate analysis
+        of the ET transition. 
+        
+    """
+    
+    lat = np.abs(episode_df["lat"].to_numpy(float))
+
+    return pd.DataFrame(
+        {
+            "lat": lat / 10,
+            "lat_above_25": np.maximum(lat - 25, 0) / 10,
+            "lat_above_35": np.maximum(lat - 35, 0) / 10,
+            "SST": episode_df["SST"].to_numpy(float),
+            "VWS": episode_df["VWS"].to_numpy(float),
+            "basin": episode_df["basin"],
+        },
+        index=episode_df.index,
+    )
+
+
+
 
 def fit_et_transition(transition_episodes : pd.DataFrame) -> dict:
+    """Fit the Log-Log ET transition model."""
 
+    et_df = et_features(transition_episodes)
 
+    # Prepare SKLearn scalers
+    cat_scaler = OneHotEncoder(handle_unknown="ignore")
+    num_scaler = StandardScaler()
 
+    preprocessing = make_column_transformer(
+        (num_scaler, make_column_selector(dtype_include=np.number)),
+        (cat_scaler, make_column_selector(dtype_include=object)),
+    )
 
+    X_fit = np.column_stack(
+        [
+            np.ones(len(et_df)),
+            preprocessing.fit_transform(et_df),
+        ]
+    )
+    y_fit = et_df["et_transition"].to_numpy(dtype=int)
+    dt_fit = et_df["dt_hours"].to_numpy(dtype=float)
 
+    def neg_log_likelihood(beta) -> float:
+        log_hazard = X_fit @ beta
+        H = np.exp(np.clip(log_hazard + np.log(dt_fit), -30, 15))
 
-    return {"0" : None}
+        # Stable log(1 - exp(-H))
+        log_p_et = np.log(-np.expm1(-H))
 
+        log_likelihood = np.where(y_fit == 1, log_p_et, -H)
+
+        ridge = 1e-4 * np.sum(beta[1:] ** 2)
+        return -log_likelihood.mean() + ridge
+
+    initial_rate = max(y_fit.mean() / dt_fit.mean(), 1e-8)
+    beta0 = np.zeros(X_fit.shape[1])
+    beta0[0] = np.log(initial_rate)
+
+    result = minimize(
+        neg_log_likelihood,
+        beta0,
+        method="L-BFGS-B",
+    )
+
+    if not result.success:
+        raise RuntimeError(result.message)
+
+    beta = result.x
+
+    return {
+        "beta" : result.x,
+        "scaler" : preprocessing,
+        }
+
+def predict_et_probability(X_raw : pd.DataFrame, dt_hours : float, params : dict) -> float:
+    """Predict the Extra-Tropical transition based on the fitted ET model."""
+    et_df = et_features(X_raw)
+
+    scaler = params["scaler"]
+    X_pred = np.column_stack(
+            [
+                np.ones(len(et_df)),
+                scaler.transform(et_df),
+            ]
+        )
+
+    rate = np.exp(np.clip(X_pred @ params["beta"], -30, 15))
+    return -np.expm1(-dt_hours * rate)
+
+# Need to add load/save the dict from fit_et_transition
 
 def save_et_transitions(et_models : dict, et_model_path : Path) -> None:
     
