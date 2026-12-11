@@ -134,3 +134,46 @@ def get_land_fraction(
 def require_geography():
     """Validate both products and their common coastline snapshot."""
     return geography_provenance()
+
+
+
+def get_signed_distance_to_land(
+    lat,
+    lon,
+    *,
+    path=LAND_DIST_PATH,
+    resolution=FRACTION_RESOLUTION,
+):
+    """
+    Signed distance to coastline in km.
+
+    Negative inland, positive offshore.
+    South-up cell-centred grid, longitude [0, 360).
+    """
+    lat, lon = np.broadcast_arrays(
+        np.asarray(lat, dtype=float),
+        np.asarray(lon, dtype=float),
+    )
+
+    valid = np.isfinite(lat) & np.isfinite(lon) & (lat >= -90) & (lat <= 90)
+
+    raster = _open_mmap(str(Path(path).resolve()))
+
+    rows = round(180 / resolution)
+    cols = round(360 / resolution)
+
+    if raster.shape != (rows, cols):
+        raise ValueError("Invalid signed-distance raster shape")
+
+    values = np.full(lat.shape, np.nan, dtype=float)
+
+    row = np.floor((lat[valid] + 90) / resolution).astype(np.int64)
+
+    col = np.floor((lon[valid] % 360) / resolution).astype(np.int64)
+
+    row = np.clip(row, 0, rows - 1)
+    col = np.clip(col, 0, cols - 1)
+
+    values[valid] = raster[row, col]
+
+    return float(values) if values.ndim == 0 else values

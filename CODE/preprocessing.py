@@ -195,16 +195,12 @@ def extract_data(data, final_year):
                     & (nature_list == "TS")
                 ).tolist()
 
-                if "ET" in nature_list:
-                    et_indices = np.flatnonzero(nature_list == "ET")
+                et_indices = np.flatnonzero(nature_list == "ET")
 
-                    if len(et_indices) > 0:
-                        et_idx = et_indices[0]
-                        ind = [ii for ii in ind if ii < et_idx]
-
-                    # `end` is a TIME INDEX, not an index into `ind`.
-                    # Slice by time values to avoid retaining post-ET fixes.
+                if len(et_indices) > 0:
+                    et_idx = et_indices[0]
                     ind = [ii for ii in ind if ii < et_idx]
+
 
                 if (
                     len(ind) > 0.0 and basin[i][ind[0]].decode("utf-8") != "SA"

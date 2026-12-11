@@ -149,67 +149,18 @@ def _get_m0_model(basin):
     return PressureModel.load(model_path)
 
 
-from scipy.spatial import cKDTree
-
-_COASTAL_TREE = None
+from CODE.geography import get_signed_distance_to_land
 
 
-def _get_coastal_tree():
-    """Load coastal points once and build KD-tree once per process."""
-    global _COASTAL_TREE
-    if _COASTAL_TREE is None:
-        fpath = os.path.join(dir_path, "coastal_basemap_data.npy")
-        D = np.load(fpath, allow_pickle=True, encoding="latin1").tolist()
-        coords = np.column_stack(
-            (
-                np.asarray(D["lons"], dtype=np.float64),
-                np.asarray(D["lats"], dtype=np.float64),
-            )
-        )
-        _COASTAL_TREE = cKDTree(coords)
-    return _COASTAL_TREE
+def distance_from_coast(lon, lat):
+    return float(max(0.0, get_signed_distance_to_land(lat, lon)))
 
 
-def distance_from_coast(lon, lat, degree_in_km=111.12):
-    """
-    Distance to nearest coastal point using KD-tree.
-    Same metric as before: nearest point in lon/lat degree space,
-    then scaled by degree_in_km.
-    """
-    if lon > 180.0:
-        lon -= 360.0
-    tree = _get_coastal_tree()
-    dist_deg, _ = tree.query((lon, lat), k=1)
-    return float(dist_deg * degree_in_km)
-
-
-def distance_from_coast_batch(lons, lats, degree_in_km=111.12):
-    """
-    Vectorized nearest-coast distance for many points at once.
-
-    Parameters
-    ----------
-    lons, lats : array-like of same length
-        Longitude and latitude arrays.
-    degree_in_km : float
-        Conversion factor from degree distance to km.
-
-    Returns
-    -------
-    np.ndarray
-        Distance-to-coast in km for each point.
-    """
-    lons = np.asarray(lons, dtype=np.float64).copy()
-    lats = np.asarray(lats, dtype=np.float64)
-
-    # Keep same longitude convention as scalar version
-    lons[lons > 180.0] -= 360.0
-
-    pts = np.column_stack((lons, lats))
-    tree = _get_coastal_tree()
-    dist_deg, _ = tree.query(pts, k=1)
-    return dist_deg * degree_in_km
-
+def distance_from_coast_batch(lons, lats):
+    return np.maximum(
+        0.0,
+        get_signed_distance_to_land(lats, lons),
+    )
 
 # Cache 2: Monthly environmental fields keyed by (stem, month, phase_str, env_year)
 # Original code called np.loadtxt (text parsing of 721×1440 grids) per storm.

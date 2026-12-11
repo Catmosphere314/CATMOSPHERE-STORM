@@ -322,68 +322,35 @@ def _download_profile_data(dir_data, year_list):
         )
 
 
+from CODE.geography import get_signed_distance_to_land
+
 
 def add_signed_dist2land(
-    ds: xr.Dataset,
+    ds,
     source=LAND_DIST_PATH,
-    lat_name: str = "lat",
-    lon_name: str = "lon",
-    var_name: str = "signed_dist2land",
-) -> xr.Dataset:
-    """Assign signed distance to land (km) to an xarray Dataset."""
-
-    source = Path(source)
-
-    meta = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
-
-    if not meta.get("signed", False):
-        raise ValueError("Source raster must contain signed distances")
-
-    resolution = meta["grid"]["resolution_deg"]
-
-    # Load raster without reading the entire file into RAM.
-    raster = np.load(source, mmap_mode="r")
-
-    ny, nx = raster.shape
-
-    # Support both paired coordinates and independent dimensions.
-    lat, lon = xr.broadcast(ds[lat_name], ds[lon_name])
-
-    lat_values = lat.to_numpy()
-    lon_values = lon.to_numpy()
-
-    valid = (
-        np.isfinite(lat_values)
-        & np.isfinite(lon_values)
-        & (lat_values >= -90)
-        & (lat_values <= 90)
+    lat_name="lat",
+    lon_name="lon",
+    var_name="signed_dist2land",
+):
+    lat, lon = xr.broadcast(
+        ds[lat_name],
+        ds[lon_name],
     )
 
-    values = np.full(lat_values.shape, np.nan, dtype=np.float32)
-
-    # Latitude indices.
-    i = np.floor((lat_values[valid] + 90.0) / resolution).astype(np.int64)
-
-    # Longitude indices, accounting for both longitude conventions.
-    j = np.floor((lon_values[valid] % 360.0) / resolution).astype(np.int64)
-
-    i = np.clip(i, 0, ny - 1)
-    j = np.clip(j, 0, nx - 1)
-
-    # Vectorized, paired indexing.
-    values[valid] = raster[i, j]
+    values = get_signed_distance_to_land(
+        lat.values,
+        lon.values,
+        path=source,
+    )
 
     return ds.assign(
         {
             var_name: (
                 lat.dims,
-                values,
+                values.astype(np.float32),
                 {
-                    "long_name": "Signed distance to land",
                     "units": "km",
                     "sign_convention": "negative inland, positive offshore",
-                    "source": meta["source"],
-                    "source_resolution_deg": resolution,
                     "sampling_method": "nearest",
                 },
             )
