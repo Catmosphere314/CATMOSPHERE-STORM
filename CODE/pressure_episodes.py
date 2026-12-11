@@ -18,6 +18,7 @@ def identify_pressure_episodes(
     pressure_hpa,
     time_days,
     *,
+    nature=None,
     threshold_ms=TS_THRESHOLD_MS,
     interval_days=0.125,
     tolerance_days=0.002,
@@ -53,6 +54,13 @@ def identify_pressure_episodes(
         & (pressure_hpa > 0)
         & np.isfinite(time_days)
     )
+    if nature is not None:
+        nature = np.asarray(nature).astype("U")
+
+        if len(nature) != n:
+            raise ValueError("Invalid nature array length")
+
+        good &= nature == "TS"
     raw_ids = np.full(n, -1, dtype=np.int32)
     run = -1
     for i in range(n):
