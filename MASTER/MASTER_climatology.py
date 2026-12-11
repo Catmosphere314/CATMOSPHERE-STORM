@@ -13,6 +13,7 @@ import os
 import sys
 import CODE.import_data as import_data
 import CODE.climatology as climatology
+from CODE.geography import require_geography
 
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
@@ -42,6 +43,7 @@ print("genesis method:", genesis_weighting)
 
 # Always prepare the all-years inputs first.
 climatology.climatology_data(period)
+require_geography()
 
 # Then derive pooled + phase-aware climatologies from the selected index.
 if climate_index.lower() != "none":
