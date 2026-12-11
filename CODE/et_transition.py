@@ -3,7 +3,7 @@
 The risk set contains contiguous TS-strength intervals. ET is a terminal event
 for this *tropical-stage* process, not a physical cyclone dissipation model.
 
-Wind conventions: IBTrACS harmonizer global_wind_10min is in KNOTS.
+Wind conventions: IBTrACS harmonizer global_wind_10min is in M/S.
 Environment: historical env_yearly/{VWS,SST}_{year}_{month}.npy, same units
 as the environmental rasters used during simulation. SST is not converted.
 """
@@ -17,13 +17,14 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from scipy.optimize import minimize
+from CODE.siena_utils import TS_THRESHOLD_MS
 
 # Patch goes under CODE/, independently of process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ET_TRANSITION_PATH = PROJECT_ROOT / "DATA" / "parameters" / "et_transition.json"
 FEATURE_NAMES = ("lat", "lat_above_25", "lat_above_35", "SST", "VWS")
 SCHEMA_VERSION = 1
-TS_THRESHOLD_MS = 15.84
+
 KT_TO_MS = 1852.0 / 3600.0
 
 
@@ -139,14 +140,13 @@ def extract_transition_episodes(
     df = df.dropna(subset=["time_obs", "lat", "lon", "sid"]).copy()
     df = df[df["sid"] != ""].copy()  # preserve ET endpoint even if wind is missing
     df = df.sort_values(["sid", "time_obs"]).drop_duplicates(["sid", "time_obs"])
-    threshold_kt = float(ts_threshold_ms) / KT_TO_MS
     records = []
     for sid, g in df.groupby("sid", sort=False):
         g = g.reset_index(drop=True)
         nat = g["global_nature"].to_numpy()
         winds = g["global_wind_10min"].to_numpy(float)
         times = g["time_obs"].to_numpy(dtype="datetime64[ns]")
-        active = (nat == "TS") & np.isfinite(winds) & (winds >= threshold_kt)
+        active = (nat == "TS") & np.isfinite(winds) & (winds >= ts_threshold_ms)
         started = False
         episode = 0
         in_spell = False
