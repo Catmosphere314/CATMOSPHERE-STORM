@@ -1586,15 +1586,20 @@ class IBTrACSHarmonizer:
             harmonizer_note="Derived best-track estimates; see per-variable sources and flags. No temporal resampling.",
         )
         
-        for var in ("global_wind_1min", "global_wind_10min"):
-            attrs = ds[var].attrs.copy()
+        for var, averaging_period in (
+            ("global_wind_1min", 60),
+            ("global_wind_10min", 600),
+        ):
+            attrs = out[var].attrs.copy()
 
-            ds[var] = ds[var] * KT_TO_MS
+            out[var] = out[var] * KT_TO_MS
 
-            ds[var].attrs = attrs
-            ds[var].attrs["units"] = "m s-1"
+            out[var].attrs = attrs
+            out[var].attrs["units"] = "m s-1"
+            out[var].attrs["averaging_period_seconds"] = averaging_period
 
-        ds.attrs["wind_speed_units"] = "m s-1"
+        out.attrs["wind_speed_units"] = "m s-1"
+
         return out
 
     def _config(self):
