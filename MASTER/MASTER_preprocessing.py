@@ -26,7 +26,6 @@ from CODE.decay import (
     fit_decay_model,
     save_decay_parameters,
     DEFAULT_DECAY_PARAMETERS_PATH,
-    _decode_agency,
 )
 from CODE.et_transition import (
     extract_transition_episodes,
@@ -82,13 +81,18 @@ df1 = data.to_dataframe()[
 
 df1 = df1.loc[df1["global_wind_10min"] >= preprocessing.TS_THRESHOLD_MS]
 
-nyear = []
-for basin in [b"EP", b"NA", b"NI", b"SI", b"SP", b"WP"]:
-    nyear.append(len(np.unique(df1[df1["basin"] == basin]["season"].values)))
 years = np.unique(data.season.values)
-print("number of years: ", len(years), "from", years[0], "to", years[-1])
 
-preprocessing.extract_data(data, int(years[-1]))
+print(
+    "Number of years:",
+    len(years),
+    "from",
+    years[0],
+    "to",
+    years[-1],
+)
+
+preprocessing.extract_data(data, period[1])
 print("extract_data done")
 
 
