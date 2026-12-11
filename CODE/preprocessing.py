@@ -389,6 +389,10 @@ def _fill_actual_environment(
     )
 
 
+def longitude_difference(lon_next, lon_previous):
+    return (lon_next - lon_previous + 180) % 360 - 180
+
+
 def TC_variables(
     nyear,
     monthsall,
@@ -611,10 +615,23 @@ def TC_variables(
                     obs_month = int(actual_months[j])
                     obs_phase = phase_lookup.get((obs_year, obs_month), 1)
 
+                    dt_previous = times[j] - times[j - 1]
+                    dt_next = times[j + 1] - times[j]
+
+                    if not (
+                        np.isclose(dt_previous, 0.125, atol=0.002, rtol=0)
+                        and np.isclose(dt_next, 0.125, atol=0.002, rtol=0)
+                    ):
+                        continue
+
                     track[0][idx].append(latlist[i][j] - latlist[i][j - 1])
                     track[1][idx].append(latlist[i][j + 1] - latlist[i][j])
-                    track[2][idx].append(lonlist[i][j] - lonlist[i][j - 1])
-                    track[3][idx].append(lonlist[i][j + 1] - lonlist[i][j])
+                    track[2][idx].append(
+                        longitude_difference(lonlist[i][j],lonlist[i][j - 1])
+                    )
+                    track[3][idx].append(
+                        longitude_difference(lonlist[i][j + 1],lonlist[i][j])
+                    )
                     track[4][idx].append(lat_now)
                     track[5][idx].append(lon_now)
                     track[6][idx].append(obs_phase)
