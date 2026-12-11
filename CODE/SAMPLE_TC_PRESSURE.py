@@ -831,22 +831,20 @@ def TC_pressure(
                         )
                         break  # no tropical pressure/decay/RMW update at i
 
-            Penv = Penv_field[lat_dummy, lon_dummy]
+            Penv = float(
+                Penv_field[lat_dummy, lon_dummy]
+            )
 
-            if backend == "m0_student_ar1" and not (np.isfinite(Penv) and Penv > 0):
-                print(lat_dummy, lon_dummy)
-                print(Penv)
-                print(Penv_field)
-                import matplotlib.pyplot as plt
-
-                plt.imshow(Penv_field)
-                plt.savefig(
-                    "/home/mbaldacchino/data/Penv_field.png",
-                    dpi=300,
-                    bbox_inches="tight",
+            if not (
+                np.isfinite(Penv)
+                and Penv > 0
+            ):
+                raise ValueError(
+                    f"Invalid MSLP: {basin=}, "
+                    f"{env_year=}, {month=}, "
+                    f"{lat=}, {lon=}, "
+                    f"{lat_dummy=}, {lon_dummy=}"
                 )
-                plt.show()
-                raise ValueError(f"Invalid MSLP at ({lat}, {lon}), month={month}")
 
             if lat0 <= lat <= lat1 and lon0 <= lon <= lon1:
                 if (p < p_threshold) | math.isnan(p):
