@@ -28,6 +28,7 @@ from CODE.harmonize_ibtracs import IBTrACSHarmonizer
 from CODE.geography import LAND_DIST_PATH
 import pathlib
 import json
+from CODE.environment_grid import GLOBAL_LATITUDES, GLOBAL_LONGITUDES, regrid_to_025
 
 
 
@@ -793,7 +794,20 @@ def save_yearly_env_fields(climate_df, period):
             mo = int(times[t_idx].month)
             if yr < period[0] or yr > period[1]:
                 continue
-            field = ds[varname].isel({time_dim: t_idx}).values * scale
+            da = ds[varname].isel(
+                {time_dim: t_idx}
+            ).transpose(
+                "latitude",
+                "longitude",
+            )
+
+            field = regrid_to_025(
+                da.values * scale,
+                da.latitude.values,
+                da.longitude.values,
+                GLOBAL_LATITUDES,
+                GLOBAL_LONGITUDES,
+            )
             save_yearly_field(local_path, stem, yr, mo, field)
             saved += 1
 
@@ -896,8 +910,20 @@ def save_yearly_env_fields(climate_df, period):
                 q_field = ds_q[var_q].isel({time_dim_t: ti}).values
 
                 # Coarsen SST/MSLP to match T/Q grid (1°)
-                sst_c = potential_intensity._coarsen_to_match(sst_field, coarse_shape)
-                mslp_c = potential_intensity._coarsen_to_match(mslp_field, coarse_shape)
+                sst_c = regrid_to_025(
+                    sst_field,
+                    ds_sst.latitude.values,
+                    ds_sst.longitude.values,
+                    ds_t.latitude.values,
+                    ds_t.longitude.values,
+                )
+                mslp_c = regrid_to_025(
+                    mslp_field,
+                    ds_mslp.latitude.values,
+                    ds_mslp.longitude.values,
+                    ds_t.latitude.values,
+                    ds_t.longitude.values,
+                )
 
                 pmin, vmax = potential_intensity.compute_pi_field_tcpyPI(
                     sst_c, mslp_c, t_field, q_field, p_lev_hPa
@@ -906,6 +932,21 @@ def save_yearly_env_fields(climate_df, period):
                 pmin = potential_intensity._nanfill_nearest(pmin)
                 vmax = potential_intensity._nanfill_nearest(vmax)
                 # Upscale to 0.25°
+                pmin = regrid_to_025(
+                    pmin,
+                    ds_t.latitude.values,
+                    ds_t.longitude.values,
+                    GLOBAL_LATITUDES,
+                    GLOBAL_LONGITUDES,
+                )
+
+                vmax = regrid_to_025(
+                    vmax,
+                    ds_t.latitude.values,
+                    ds_t.longitude.values,
+                    GLOBAL_LATITUDES,
+                    GLOBAL_LONGITUDES,
+                )
                 if pmin.shape != fine_shape:
                     pmin = potential_intensity._upscale_to_target(pmin, fine_shape)
                 if vmax.shape != fine_shape:

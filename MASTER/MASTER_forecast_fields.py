@@ -48,7 +48,7 @@ import time
 import multiprocessing as mp
 from functools import partial
 from scipy.interpolate import RegularGridInterpolator
-
+from CODE.environment_grid import regrid_to_025
 try:
     import cdsapi
 except ImportError:
@@ -110,87 +110,6 @@ def prepare_seas5_bias_corrected(init_date, lead_months, overwrite=False):
         overwrite_correction=overwrite,
     )
     return ds_pl, ds_sfc
-
-
-# =========================================================================
-# Regridding
-# =========================================================================
-
-
-# def regrid_to_025(field, src_lats, src_lons, dst_lats=None, dst_lons=None):
-#     """Bilinear regrid from source grid to 0.25 deg global grid."""
-#     if dst_lats is None:
-#         dst_lats = np.arange(90, -90.25, -0.25)
-#     if dst_lons is None:
-#         dst_lons = np.arange(0, 360, 0.25)
-
-#     if src_lats[0] > src_lats[-1]:
-#         src_lats = src_lats[::-1]
-#         field = field[::-1, :]
-
-#     interp = RegularGridInterpolator(
-#         (src_lats, src_lons),
-#         field,
-#         method="linear",
-#         bounds_error=False,
-#         fill_value=np.nan,
-#     )
-#     dst_lat_grid, dst_lon_grid = np.meshgrid(dst_lats, dst_lons, indexing="ij")
-#     return interp((dst_lat_grid, dst_lon_grid))
-
-
-def regrid_to_025(field, src_lats, src_lons, dst_lats=None, dst_lons=None):
-    """Bilinear interpolation on a global periodic longitude grid."""
-
-    if dst_lats is None:
-        dst_lats = np.arange(90, -90.25, -0.25)
-    if dst_lons is None:
-        dst_lons = np.arange(0, 360, 0.25)
-
-    field = np.asarray(field)
-    src_lats = np.asarray(src_lats, dtype=float)
-    src_lons = np.asarray(src_lons, dtype=float) % 360
-
-    # Ascending latitude for RegularGridInterpolator
-    if src_lats[0] > src_lats[-1]:
-        src_lats = src_lats[::-1]
-        field = field[::-1, :]
-
-    # Sort longitude and remove a duplicate 0/360 endpoint
-    order = np.argsort(src_lons)
-    src_lons = src_lons[order]
-    field = field[:, order]
-
-    src_lons, unique_idx = np.unique(src_lons, return_index=True)
-    field = field[:, unique_idx]
-
-    # Only use periodic extension for full-longitude coverage
-    gaps = np.diff(np.r_[src_lons, src_lons[0] + 360])
-    if gaps.max() > 1.5 * np.median(gaps):
-        raise ValueError("Source longitude grid is not globally continuous")
-
-    # Extend periodically across the 0/360 boundary
-    lon_ext = np.r_[
-        src_lons[-1] - 360,
-        src_lons,
-        src_lons[0] + 360,
-    ]
-    field_ext = np.concatenate(
-        [field[:, -1:], field, field[:, :1]],
-        axis=1,
-    )
-
-    interpolator = RegularGridInterpolator(
-        (src_lats, lon_ext),
-        field_ext,
-        bounds_error=False,
-        fill_value=np.nan,
-    )
-
-    lat_grid, lon_grid = np.meshgrid(dst_lats, dst_lons, indexing="ij")
-
-    return interpolator((lat_grid, lon_grid % 360))
-
 
 # =========================================================================
 # Derived variable computation
@@ -424,11 +343,21 @@ def process_member(
             t_profile = pl_t["t"].values  # (pressure_level, lat, lon)
             q_profile = pl_t["q"].values
 
-            sst_native = sfc_t["sst"].values
-            mslp_native = sfc_t["msl"].values * 0.01
-            if sst_native.shape != native_shape:
-                sst_native = _coarsen_to_match(sst_native, native_shape)
-                mslp_native = _coarsen_to_match(mslp_native, native_shape)
+            sst_native = regrid_to_025(
+                sfc_t["sst"].values,
+                sfc_lats,
+                sfc_lons,
+                src_lats,
+                src_lons,
+            )
+
+            mslp_native = regrid_to_025(
+                sfc_t["msl"].values * 0.01,
+                sfc_lats,
+                sfc_lons,
+                src_lats,
+                src_lons,
+            )
 
             pmin, vmax = compute_pi_field_tcpyPI(
                 sst_native,
@@ -439,10 +368,21 @@ def process_member(
             )
             pmin = _nanfill_nearest(pmin)
             vmax = _nanfill_nearest(vmax)
-            if pmin.shape != fine_shape:
-                pmin = _upscale_to_target(pmin, fine_shape)
-            if vmax.shape != fine_shape:
-                vmax = _upscale_to_target(vmax, fine_shape)
+            pmin = regrid_to_025(
+                pmin,
+                src_lats,
+                src_lons,
+                dst_lats,
+                dst_lons,
+            )
+
+            vmax = regrid_to_025(
+                vmax,
+                src_lats,
+                src_lons,
+                dst_lats,
+                dst_lons,
+            )
         else:
             pmin, vmax = compute_pi_field_simplified(sst, mslp)
 
@@ -700,19 +640,24 @@ def _run_single_member(
     )
 
     # Target grid for the 0.25° regrid step inside process_member
-    try:
-        ds_ref = xr.open_dataset(os.path.join(__location__, "Monthly_mean_SST.nc"))
-        dst_lats = ds_ref.latitude.values
-        dst_lons = ds_ref.longitude.values
-        ds_ref.close()
-    except Exception:
-        dst_lats = np.arange(90, -90.25, -0.25)
-        dst_lons = np.arange(0, 360, 0.25)
+    from CODE.environment_grid import (
+        GLOBAL_LATITUDES,
+        GLOBAL_LONGITUDES,
+    )
+
+    dst_lats = GLOBAL_LATITUDES
+    dst_lons = GLOBAL_LONGITUDES
 
     print(f"Processing member {job}, {lead_months} lead months (bias-corrected)")
     print(f"  PI: {'tcpyPI (full thermodynamic)' if HAS_TCPYPI else 'simplified'}")
 
-    env_year = 10000 + job
+    init_year = int(init_date[:4])
+    init_month = int(init_date[5:7])
+
+    env_year = (
+        init_year * 100
+        + init_month
+    ) * 100 + job
     print(f"\n  Member {job} -> env_year {env_year}")
 
     process_member(
@@ -764,7 +709,10 @@ def _run_single_member(
             env_year=env_year,
             active_months=active_months or [6, 7, 8, 9, 10, 11],
             phase_schedule=phase_schedule,
-            out_path=f"forecast_configs/config_m{job}.json",
+            out_path=(
+                f"forecast_configs/{init_date[:7]}/"
+                f"config_m{job}.json"
+            ),
         )
 
     ds_pl.close()
@@ -816,6 +764,11 @@ if __name__ == "__main__":
         help="Re-run bias correction even if corrected files exist",
     )
     parser.add_argument(
+        "--force-era5",
+        action="store_true",
+        help=("Re-download ERA5 and rebuild the bias-correction climatology"),
+    )
+    parser.add_argument(
         "--workers", type=int, default=1, help="Number of cores used to parallelize"
     )
 
@@ -831,6 +784,7 @@ if __name__ == "__main__":
     #   4. Applies X_corrected = ERA5_clim + SEAS5_anomaly — cached per init
     #
     # Subsequent runs for the same init are ~free (idempotent skip).
+    
     if not args.skip_download:
         print("=" * 72)
         print("Preparing bias-corrected SEAS5 fields")
