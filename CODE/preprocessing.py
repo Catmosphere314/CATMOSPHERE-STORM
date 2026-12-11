@@ -138,40 +138,6 @@ def check_timelist(tlist):
             print(tlist)
 
 
-def convert_wind_speed(wind, agency):
-    """
-    Convert IBTrACS wind speed to 10-min sustained wind speed.
-    From the official IBTrACS documentation:
-        Maximum sustained wind speed from the WMO agency for the current location.
-        NO adjustment is made for differences in wind speed averaging periods.
-        hurdat/atcf = North Atlantic - U.S. Miami (NOAA NHC) - 1-minute winds
-        tokyo = RSMC Tokyo (JMA) - 10-minute
-        newdelhi = RSMC New Delhi (IMD) - 3-minute
-        reunion = RSMC La Reunion (MFLR) - 10 minute
-        bom = Australian TCWCs (TCWC Perth, Darwin, Brisbane) - 10-minute
-        nadi = RSMC Nadi (FMS) - 10 minute
-        wellington = TCWC Wellington (NZMS) - 10-minute
-
-    Input:
-        wind: wind speed
-        agency: name of agency
-    Output:
-        wind_conv: converted wind
-    """
-
-    if (
-        agency == "hurdat_epa"
-        or agency == "hurdat_atl"
-        or agency == "newdelhi"
-        or agency == "atcf"
-    ):  # 1-minute wind
-        wind_conv = 0.88 * wind
-    else:
-        wind_conv = wind
-
-    return wind_conv
-
-
 def extract_data(data, final_year):
     """
     Extract different variables from IBTrACS dataset.
@@ -195,12 +161,11 @@ def extract_data(data, final_year):
 
     years = pd.to_datetime(first_times, errors="coerce").year.to_numpy()
     wind = data.global_wind_10min.values
-    pres = data.global_pres.values
+    pres = data.global_pressure.values
     time = data.time.values
     latitude = data.lat.values
     longitude = data.lon.values
-    rmax = data.global_rmw.values  # convert from nm to km
-    wmo_agency = data.wmo_agency.values
+    rmax = data.global_rmw.values 
     nature = data.global_nature.values
 
     """Create a npy list for each of the items"""
@@ -216,72 +181,78 @@ def extract_data(data, final_year):
 
     for i in range(len(years)):
         if years[i] < (final_year + 1):
-            idx = [x for x, v in enumerate(wmo_agency[i]) if len(v) > 1.0]
-            if len(idx) > 0:  # there is data on wind speed and associated agency.
+        
+            if (
+                np.all(np.isnan(wind[i])) == False
+                and np.nanmax(wind[i]) >= TS_THRESHOLD_MS
+            ):
+                """We consider the timesteps between the first and the last moment of maximum wind speed > 18 m/s (equal to a tropical storm)"""
+                nature_list = nature[i].astype("U")
 
-                if (
-                    np.all(np.isnan(wind[i])) == False
-                    and np.nanmax(wind[i]) >= TS_THRESHOLD_MS
-                ):
-                    """We consider the timesteps between the first and the last moment of maximum wind speed > 18 m/s (equal to a tropical storm)"""
-                    ind = [x for x, v in enumerate(ind[i]) if v >= TS_THRESHOLD_MS]
-                    nature_list = [x.decode("utf-8") for x in nature[i]]
+                ind = np.flatnonzero(
+                    np.isfinite(wind[i])
+                    & (wind[i] >= TS_THRESHOLD_MS)
+                    & (nature_list == "TS")
+                ).tolist()
 
-                    if "ET" in nature_list:
-                        et_idx = nature_list.index("ET")
+                if "ET" in nature_list:
+                    et_indices = np.flatnonzero(nature_list == "ET")
 
-                        # `end` is a TIME INDEX, not an index into `ind`.
-                        # Slice by time values to avoid retaining post-ET fixes.
+                    if len(et_indices) > 0:
+                        et_idx = et_indices[0]
                         ind = [ii for ii in ind if ii < et_idx]
 
-                    if (
-                        len(ind) > 0.0 and basin[i][ind[0]].decode("utf-8") != "SA"
-                    ):  # exclude the south atlantic
-                        j0 = ind[0]  # first location at which storm is tropical storm
-                        if len(ind) > 1:  # the storm spans multiple time steps
-                            j1 = ind[
-                                -1
-                            ]  # last location at which storm is tropical storm
-                        else:
-                            j0 = ind[0]
-                            j1 = j0
+                    # `end` is a TIME INDEX, not an index into `ind`.
+                    # Slice by time values to avoid retaining post-ET fixes.
+                    ind = [ii for ii in ind if ii < et_idx]
 
-                        monthlist[i].append(find_month(time[i][ind[0]]))
-                        basinlist[i].append(
-                            find_basin(basin[i][ind[0]].decode("utf-8"))
-                        )
-                        yearlist[i].append(years[i])
+                if (
+                    len(ind) > 0.0 and basin[i][ind[0]].decode("utf-8") != "SA"
+                ):  # exclude the south atlantic
+                    j0 = ind[0]  # first location at which storm is tropical storm
+                    if len(ind) > 1:  # the storm spans multiple time steps
+                        j1 = ind[
+                            -1
+                        ]  # last location at which storm is tropical storm
+                    else:
+                        j0 = ind[0]
+                        j1 = j0
 
-                        idx = [x for x, v in enumerate(wmo_agency[i]) if len(v) > 1.0]
-                        time_idx = [
-                            j0 + x
-                            for x, v in enumerate(time[i][j0 : j1 + 1])
-                            if round(v, 3) % 0.125 == 0.0
-                        ]
-                        new_list = np.intersect1d(ind, time_idx)
+                    monthlist[i].append(find_month(time[i][ind[0]]))
+                    basinlist[i].append(
+                        find_basin(basin[i][ind[0]].decode("utf-8"))
+                    )
+                    yearlist[i].append(years[i])
 
-                        if len(new_list) > 1.0:
-                            n0 = time_idx.index(new_list[0])
-                            n1 = time_idx.index(new_list[-1])
+                    time_idx = [
+                        j0 + x
+                        for x, v in enumerate(time[i][j0 : j1 + 1])
+                        if round(v, 3) % 0.125 == 0.0
+                    ]
+                    new_list = np.intersect1d(ind, time_idx)
 
-                            new_time = time_idx[n0 : n1 + 1]
+                    if len(new_list) > 1.0:
+                        n0 = time_idx.index(new_list[0])
+                        n1 = time_idx.index(new_list[-1])
 
-                            j_idx = 0
-                            while j_idx < len(new_time):
-                                j = new_time[j_idx]
-                                latlist[i].append(latitude[i][j])
+                        new_time = time_idx[n0 : n1 + 1]
 
-                                if longitude[i][j] < 0.0:
-                                    longitude[i][j] += 360.0
+                        j_idx = 0
+                        while j_idx < len(new_time):
+                            j = new_time[j_idx]
+                            latlist[i].append(latitude[i][j])
 
-                                lonlist[i].append(longitude[i][j])
-                                timelist[i].append(round(time[i][j], 3))
-                                windlist[i].append(wind[j])
-                                preslist[i].append(pres[i][j])
-                                rmaxlist[i].append(rmax[i][j])
-                                j_idx = j_idx + 1
+                            if longitude[i][j] < 0.0:
+                                longitude[i][j] += 360.0
 
-                            check_timelist(timelist[i])
+                            lonlist[i].append(longitude[i][j])
+                            timelist[i].append(round(time[i][j], 3))
+                            windlist[i].append(wind[i][j])
+                            preslist[i].append(pres[i][j])
+                            rmaxlist[i].append(rmax[i][j])
+                            j_idx = j_idx + 1
+
+                        check_timelist(timelist[i])
 
     """This part is for interpolating the missing values"""
     lat_int = {i: [] for i in range(len(years))}
