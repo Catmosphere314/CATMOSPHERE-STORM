@@ -23,13 +23,14 @@ import os
 import time
 import multiprocessing as mp
 from functools import partial
+from CODE.season_scenarios import independent_seed
 
 
 __location__ = os.path.realpath(os.getcwd())
 dir_path = __location__
 
 
-def _write_scenario_sidecars(outpath, scenario_records):
+def _write_scenario_sidecars(outpath, scenario_records, genesis_mode):
     """Save scenarios even when no storms formed; never change 15 base columns."""
     import json
 
@@ -56,12 +57,43 @@ def _write_scenario_sidecars(outpath, scenario_records):
         "future_historical_season",
         "is_et",
     ]
+
+    if genesis_mode != "GLM":
+        schema = schema[:15] + ["is_et"]
+
     with open(outpath + ".columns.json", "w") as f:
         json.dump(schema, f, indent=2)
     with open(outpath + ".scenarios.jsonl", "w") as f:
         for record in scenario_records:
             f.write(json.dumps(record, sort_keys=True) + "\n")
 
+def validate_simulation_output(data, genesis_mode):
+    width = 21 if genesis_mode == "GLM" else 16
+
+    arr = np.asarray(data, dtype=float)
+
+    if arr.size == 0:
+        return np.empty((0, width), dtype=float)
+
+    if arr.ndim != 2 or arr.shape[1] != width:
+        raise ValueError(f"Unexpected simulation output shape: {arr.shape}")
+
+    if not np.isin(arr[:, -1], [0, 1]).all():
+        raise ValueError("Invalid ET flag")
+
+    tropical = arr[:, -1] == 0
+    et = ~tropical
+
+    if not np.isfinite(arr[tropical]).all():
+        raise ValueError("Nonfinite values in tropical observations")
+
+    if not np.isnan(arr[et, 7:10]).all():
+        raise ValueError("ET endpoint must have missing pressure, wind and RMW")
+
+    if np.any(arr[tropical, 7] >= arr[tropical, 13]):
+        raise ValueError("Central pressure is not below ambient pressure")
+
+    return arr
 
 def _run_single_job_historical(
     job,
@@ -79,7 +111,15 @@ def _run_single_job_historical(
     basin, phase, loop_idx = job
 
     # ---- Each worker gets a unique random seed ----
-    seed_base = hash((basin, phase, loop_idx)) % (2**31)
+    
+
+    seed_base = independent_seed(
+        global_seed,
+        "historical",
+        basin,
+        phase,
+        loop_idx,
+    ) % (2**32)
     np.random.seed(seed_base)
     import random
 
@@ -250,19 +290,16 @@ def _run_single_job_historical(
         outpath = os.path.join(__location__, out)
     else:
         outpath = os.path.join(__location__, outdir, out)
-    if len(TC_data) > 0:
-        tropical = TC_data[:, -1] == 0
 
-        TC_data[tropical] = np.nan_to_num(
-            TC_data[tropical],
-            nan=0.0,
-        )
-        np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
+    TC_data = validate_simulation_output(data=TC_data, genesis_mode=genesis_mode)
+    np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
     if genesis_mode == "GLM":
         _write_scenario_sidecars(outpath, scenario_records)
 
     elapsed = time.time() - t0
-    n_storms = len(np.unique(TC_data[:, 2])) if len(TC_data) > 0 else 0
+    n_storms = (
+        len(np.unique(TC_data[:, [0, 2]], axis=0)) if len(TC_data) else 0
+    )
     print(
         f"[PID {pid}] Done: {basin}/{phase}/loop{loop_idx} -> "
         f"{n_storms} storms in {elapsed:.0f}s -> {out}"
@@ -286,7 +323,14 @@ def _run_single_job_forecast(
     member, basin, phase, loop_idx = job
 
     # ---- Each worker gets a unique random seed ----
-    seed_base = hash((member, basin, phase, loop_idx)) % (2**31)
+    seed_base = independent_seed(
+        global_seed,
+        "forecast",
+        member,
+        basin,
+        phase,
+        loop_idx,
+    ) % (2**32)
     np.random.seed(seed_base)
     import random
     import re
@@ -505,19 +549,14 @@ def _run_single_job_forecast(
         outpath = os.path.join(__location__, out)
     else:
         outpath = os.path.join(__location__, outdir + "/" + out)
-    if len(TC_data) > 0:
-        tropical = TC_data[:, -1] == 0
-
-        TC_data[tropical] = np.nan_to_num(
-            TC_data[tropical],
-            nan=0.0,
-        )
-        np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
+    
+    TC_data = validate_simulation_output(TC_data, genesis_mode)
+    np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
     if genesis_mode == "GLM":
         _write_scenario_sidecars(outpath, scenario_records)
 
     elapsed = time.time() - t0
-    n_storms = len(np.unique(TC_data[:, 2])) if len(TC_data) > 0 else 0
+    n_storms = len(np.unique(TC_data[:, [0, 2]], axis=0)) if len(TC_data) else 0
     print(
         f"[PID {pid}] Done: {member_num}/{basin}/{phase}/loop{loop_idx} -> "
         f"{n_storms} storms in {elapsed:.0f}s -> {out}"
