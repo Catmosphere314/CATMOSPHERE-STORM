@@ -69,7 +69,7 @@ df1 = data.to_dataframe()[
         "name",
         "iso_time",
         "global_wind_10min",
-        "global_pres",
+        "global_pressure",
         "track_type",
         "main_track_sid",
         "signed_dist2land",
