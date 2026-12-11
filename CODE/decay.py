@@ -11,7 +11,6 @@ from pathlib import Path
 
 from CODE.land_fraction import get_land_fraction, LAND_FRACTION_PATH
 from CODE.geography import is_land, LAND_MASK_PATH, geography_provenance
-from CODE.preprocessing import convert_wind_speed
 from CODE.siena_utils import TS_THRESHOLD_MS
 
 
@@ -156,45 +155,33 @@ def _haversine_km(lat0, lon0, lat, lon):
     return 6371 * 2 * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
 
 
-def _decode_agency(value):
-    if isinstance(value, bytes):
-        return value.decode("utf-8").strip()
-    return str(value).strip()
-
 
 def extract_landfall_episodes(ibtracs, min_steps=2, max_hours=120):
+    ds = ibtracs
 
-    df1 = ibtracs.isel(quadrant=0).to_dataframe()[
-        [
-            "lat",
-            "lon",
-            "sid",
-            "season",
-            "number",
-            "basin",
-            "subbasin",
-            "name",
-            "iso_time",
-            "wmo_wind",
-            "wmo_agency",
-            "nature",
-            "wmo_pres",
-            "track_type",
-            "main_track_sid",
-            "dist2land",
-            "landfall",
-            "usa_sshs",
-            "usa_rmw",
-        ]
-    ]
-    df1["wind_ms"] = [
-        convert_wind_speed(w * 0.51444444, _decode_agency(a))
-        for w, a in zip(df1["wmo_wind"], df1["wmo_agency"])
-    ]
+    if "quadrant" in ds.dims:
+        ds = ds.isel(quadrant=0, drop=True)
 
-    # Do NOT pre-filter by wind: observations below TS are necessary to
-    # identify the inland intensity asymptote and the time-to-TS-crossing.
-    df = df1.copy()
+    columns = [
+        "lat",
+        "lon",
+        "sid",
+        "name",
+        "basin",
+        "iso_time",
+        "track_type",
+        "landfall",
+        "global_wind_10min",
+        "global_nature",
+    ]
+    df = ds[columns].to_dataframe().reset_index()
+
+    df = df.rename(
+        columns={
+            "global_wind_10min" : "wind_ms",
+            "global_nature" : "nature",
+        }
+    )
 
     # Decode byte strings
     def decode_string(x):
