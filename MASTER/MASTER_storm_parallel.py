@@ -54,6 +54,7 @@ def _write_scenario_sidecars(outpath, scenario_records):
         "forecast_base_year",
         "ensemble_member",
         "future_historical_season",
+        "is_et",
     ]
     with open(outpath + ".columns.json", "w") as f:
         json.dump(schema, f, indent=2)
@@ -234,7 +235,13 @@ def _run_single_job_historical(
             if genesis_mode == "GLM":
                 # Five appended numeric columns; original 15 remain unchanged.
                 for row in TC_data[before:]:
-                    row.extend([global_id, season, -1, -1, -1])
+                    row[-1:-1] = [
+                        global_id,
+                        season,
+                        -1,
+                        -1,
+                        -1,
+                    ]
 
     TC_data = np.array(TC_data)
     # ── Output filename includes forecast tag ──
@@ -480,15 +487,13 @@ def _run_single_job_forecast(
             )
             if genesis_mode == "GLM":
                 for row in TC_data[before:]:
-                    row.extend(
-                        [
-                            global_id,
-                            -1,
-                            int(forecast_cfg["base_year"]),
-                            int(member_num),
-                            selected_tail,
-                        ]
-                    )
+                    row[-1:-1] = [
+                        global_id,
+                        -1,
+                        int(forecast_cfg["base_year"]),
+                        int(member_num),
+                        selected_tail,
+                    ]
 
     TC_data = np.array(TC_data)
     # ── Output filename includes forecast tag ──
