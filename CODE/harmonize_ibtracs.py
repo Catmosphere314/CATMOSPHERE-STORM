@@ -18,6 +18,10 @@ import pandas as pd
 import xarray as xr
 from sklearn.linear_model import LinearRegression
 
+
+KT_TO_MS = 1852.0 / 3600.0
+
+
 AGENCY_PRIORITY = {
     "NA": ("usa",),
     "EP": ("usa",),
@@ -1581,6 +1585,16 @@ class IBTrACSHarmonizer:
             ),
             harmonizer_note="Derived best-track estimates; see per-variable sources and flags. No temporal resampling.",
         )
+        
+        for var in ("global_wind_1min", "global_wind_10min"):
+            attrs = ds[var].attrs.copy()
+
+            ds[var] = ds[var] * KT_TO_MS
+
+            ds[var].attrs = attrs
+            ds[var].attrs["units"] = "m s-1"
+
+        ds.attrs["wind_speed_units"] = "m s-1"
         return out
 
     def _config(self):
