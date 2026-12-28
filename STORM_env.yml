@@ -15,6 +15,7 @@ dependencies:
   - xarray
   - cdsapi
   - cartopy
+  - ckdtree
   - geopandas
   - fiona
   - gdal
