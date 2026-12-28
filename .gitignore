@@ -4,7 +4,7 @@
 #Static files
 *.shp
 *.npz
-land_*
+land_*!land_fraction
 
 
 #Processed weather files
