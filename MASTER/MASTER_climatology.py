@@ -11,9 +11,9 @@ Copyright (C) 2026 Mathys Baldacchino.
 
 import os
 import sys
-import CODE.import_data as import_data
-import CODE.climatology as climatology
-from CODE.geography import require_geography
+import src.catmosphere_storm.common.import_data as import_data
+import src.catmosphere_storm.climate.climatology as climatology
+from src.catmosphere_storm.geospatial.geography import require_geography
 
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
@@ -57,7 +57,7 @@ if climate_index.lower() != "none":
 # Genesis GLM auxiliary climate predictors (separate from env_yearly/).
 # Must follow save_yearly_env_fields, as JASO reads SST_<year>_<month>.npy.
 if genesis_weighting == "GLM":
-    from CODE.genesis_complementary import build_historical_features
+    from src.catmosphere_storm.genesis.genesis_complementary import build_historical_features
 
     selected = ["EP", "NA", "NI", "SI", "SP", "WP"]
     needed = [selected[i] for i in idx_basin if selected[i] in ("NA", "EP", "WP", "SP")]
