@@ -48,14 +48,14 @@ import time
 import multiprocessing as mp
 from functools import partial
 from scipy.interpolate import RegularGridInterpolator
-from src.catmosphere_storm.climate.environment_grid import regrid_to_025
+from catmosphere_storm.climate.environment_grid import regrid_to_025
 try:
     import cdsapi
 except ImportError:
     cdsapi = None
 
 try:
-    from src.catmosphere_storm.climate.potential_intensity import (
+    from catmosphere_storm.climate.potential_intensity import (
         compute_pi_field_tcpyPI,
         compute_pi_field_simplified,
         _nanfill_nearest,
@@ -66,15 +66,15 @@ try:
 except ImportError:
     HAS_TCPYPI = False
 
-from src.catmosphere_storm.common.siena_utils import (
+from catmosphere_storm.common.siena_utils import (
     save_yearly_field,
     _env_yearly_dir,
     compute_relative_vorticity_spherical,
 )
 
 # Bias-correction pipeline (replaces raw SEAS5 download)
-from src.catmosphere_storm.forecast import loader as seas5_loader
-from src.catmosphere_storm.forecast import enso as seas5_enso
+from catmosphere_storm.forecast import loader as seas5_loader
+from catmosphere_storm.forecast import enso as seas5_enso
 
 __location__ = os.path.realpath(os.getcwd())
 
@@ -640,7 +640,7 @@ def _run_single_member(
     )
 
     # Target grid for the 0.25° regrid step inside process_member
-    from src.catmosphere_storm.climate.environment_grid import (
+    from catmosphere_storm.climate.environment_grid import (
         GLOBAL_LATITUDES,
         GLOBAL_LONGITUDES,
     )
@@ -673,11 +673,11 @@ def _run_single_member(
 
     # Complementary GLM predictors use the newly generated member SST fields.
     # Legacy modes do not need this extra preparation.
-    from src.catmosphere_storm.common.import_data import input_data as _load_input
+    from catmosphere_storm.common.import_data import input_data as _load_input
 
     _settings = _load_input("input.dat")
     if _settings[-1] == "GLM":
-        from src.catmosphere_storm.genesis.genesis_complementary import build_forecast_features
+        from catmosphere_storm.genesis.genesis_complementary import build_forecast_features
 
         _basin_names = ["EP", "NA", "NI", "SI", "SP", "WP"]
         _selected = [

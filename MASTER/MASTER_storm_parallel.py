@@ -23,7 +23,7 @@ import os
 import time
 import multiprocessing as mp
 from functools import partial
-from src.catmosphere_storm.climate.season_scenarios import independent_seed
+from catmosphere_storm.climate.season_scenarios import independent_seed
 
 
 __location__ = os.path.realpath(os.getcwd())
@@ -126,12 +126,12 @@ def _run_single_job_historical(
     random.seed(seed_base)
 
     # ---- Local imports (required for multiprocessing) ----
-    from src.catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
-    from src.catmosphere_storm.genesis.SAMPLE_STARTING_POINT import Startingpoint
-    from src.catmosphere_storm.track.SAMPLE_TC_MOVEMENT import TC_movement
-    from src.catmosphere_storm.intensity.SAMPLE_TC_PRESSURE import TC_pressure
-    from src.catmosphere_storm.common.siena_utils import load_env_pool, draw_env_years_for_season
-    from src.catmosphere_storm.climate.season_scenarios import (
+    from catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
+    from catmosphere_storm.genesis.SAMPLE_STARTING_POINT import Startingpoint
+    from catmosphere_storm.track.SAMPLE_TC_MOVEMENT import TC_movement
+    from catmosphere_storm.intensity.SAMPLE_TC_PRESSURE import TC_pressure
+    from catmosphere_storm.common.siena_utils import load_env_pool, draw_env_years_for_season
+    from catmosphere_storm.climate.season_scenarios import (
         ContinuationContext,
         climate_rng,
         storm_seed,
@@ -153,7 +153,7 @@ def _run_single_job_historical(
     # Must NOT come from Basins_WMO (which draws a random Poisson count and
     # random genesis months — incomplete and non-reproducible).
     # Read from input.dat to stay in sync with preprocessing.
-    import src.catmosphere_storm.common.import_data as import_data
+    import catmosphere_storm.common.import_data as import_data
 
     _BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
     _input = import_data.input_data("input.dat")
@@ -174,7 +174,7 @@ def _run_single_job_historical(
     scenario_records = []
     genesis_mode = _input[-1]
     if genesis_mode == "GLM":
-        from src.catmosphere_storm.genesis.SAMPLE_GENESIS_GLM import GenesisGLMSampler
+        from catmosphere_storm.genesis.SAMPLE_GENESIS_GLM import GenesisGLMSampler
 
         glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=__location__)
         missing_downstream = set(glm_sampler.months) - set(active_months)
@@ -338,12 +338,12 @@ def _run_single_job_forecast(
     random.seed(seed_base)
 
     # ---- Local imports (required for multiprocessing) ----
-    from src.catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO, Basins_WMO_forecast
-    from src.catmosphere_storm.genesis.SAMPLE_STARTING_POINT import Startingpoint
-    from src.catmosphere_storm.track.SAMPLE_TC_MOVEMENT import TC_movement
-    from src.catmosphere_storm.intensity.SAMPLE_TC_PRESSURE import TC_pressure
-    from src.catmosphere_storm.common.siena_utils import load_env_pool, draw_env_years_for_season
-    from src.catmosphere_storm.climate.season_scenarios import (
+    from catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO, Basins_WMO_forecast
+    from catmosphere_storm.genesis.SAMPLE_STARTING_POINT import Startingpoint
+    from catmosphere_storm.track.SAMPLE_TC_MOVEMENT import TC_movement
+    from catmosphere_storm.intensity.SAMPLE_TC_PRESSURE import TC_pressure
+    from catmosphere_storm.common.siena_utils import load_env_pool, draw_env_years_for_season
+    from catmosphere_storm.climate.season_scenarios import (
         ContinuationContext,
         climate_rng,
         storm_seed,
@@ -353,7 +353,7 @@ def _run_single_job_forecast(
         build_forecast_mapping,
         scenario_provenance,
     )
-    from src.catmosphere_storm.forecast.forecast_config import (
+    from catmosphere_storm.forecast.forecast_config import (
         load_forecast_config,
         build_forecast_env_years,
         get_month_phases,
@@ -370,7 +370,7 @@ def _run_single_job_forecast(
     # Must NOT come from Basins_WMO (which draws a random Poisson count and
     # random genesis months — incomplete and non-reproducible).
     # Read from input.dat to stay in sync with preprocessing.
-    import src.catmosphere_storm.common.import_data as import_data
+    import catmosphere_storm.common.import_data as import_data
 
     _BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
     _input = import_data.input_data("input.dat")
@@ -385,7 +385,7 @@ def _run_single_job_forecast(
 
     genesis_mode = _input[-1]
     if genesis_mode == "GLM":
-        from src.catmosphere_storm.genesis.SAMPLE_GENESIS_GLM import GenesisGLMSampler
+        from catmosphere_storm.genesis.SAMPLE_GENESIS_GLM import GenesisGLMSampler
 
         glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=__location__)
         missing_downstream = set(glm_sampler.months) - set(active_months)
@@ -638,7 +638,7 @@ def main():
 
     # GLM: one climate-conditioned catalogue, not three separately phase-
     # conditioned catalogues. An explicit season-year list can restrict ENSO.
-    import src.catmosphere_storm.common.import_data as import_data
+    import catmosphere_storm.common.import_data as import_data
 
     _input = import_data.input_data("input.dat")
     genesis_mode = _input[-1]
@@ -651,8 +651,8 @@ def main():
                 "GLM does not use --phase; restrict historical years "
                 "using --historical-season-list instead"
             )
-        from src.catmosphere_storm.genesis.genesis_dataset import ACTIVE_MONTHS
-        from src.catmosphere_storm.climate.season_scenarios import candidate_years_from_files
+        from catmosphere_storm.genesis.genesis_dataset import ACTIVE_MONTHS
+        from catmosphere_storm.climate.season_scenarios import candidate_years_from_files
 
         lo, hi = args.historical_season_range or _input[0]
         if args.historical_season_list:

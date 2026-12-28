@@ -13,21 +13,21 @@ import sys
 import xarray as xr
 import numpy as np
 import pandas as pd
-import src.catmosphere_storm.observations.preprocessing as preprocessing
-import src.catmosphere_storm.track.coefficients as coefficients
-import src.catmosphere_storm.intensity.environmental as environmental
-import src.catmosphere_storm.genesis.genesis_matrix as genesis_matrix
-import src.catmosphere_storm.common.import_data as import_data
-from src.catmosphere_storm.common.siena_utils import load_climate_index_table, count_phase_months
-from src.catmosphere_storm.diagnostics.validate_twopn import validate_residuals
-from src.catmosphere_storm.geospatial.geography import require_geography
-from src.catmosphere_storm.intensity.decay import (
+import catmosphere_storm.observations.preprocessing as preprocessing
+import catmosphere_storm.track.coefficients as coefficients
+import catmosphere_storm.intensity.environmental as environmental
+import catmosphere_storm.genesis.genesis_matrix as genesis_matrix
+import catmosphere_storm.common.import_data as import_data
+from catmosphere_storm.common.siena_utils import load_climate_index_table, count_phase_months
+from catmosphere_storm.diagnostics.validate_twopn import validate_residuals
+from catmosphere_storm.geospatial.geography import require_geography
+from catmosphere_storm.intensity.decay import (
     extract_landfall_episodes,
     fit_decay_model,
     save_decay_parameters,
     DEFAULT_DECAY_PARAMETERS_PATH,
 )
-from src.catmosphere_storm.intensity.et_transition import (
+from catmosphere_storm.intensity.et_transition import (
     extract_transition_episodes,
     fit_et_transition,
     save_et_transitions,

@@ -26,7 +26,7 @@ import tempfile
 from urllib.request import Request, urlopen
 from zipfile import ZipFile, BadZipFile
 
-from src.catmosphere_storm.geospatial.build_geography import (
+from catmosphere_storm.geospatial.build_geography import (
     DEFAULT_DOWNLOAD_DIR,
     _local_source_info,
     ensure_osm_shapefile,
@@ -37,7 +37,7 @@ from src.catmosphere_storm.geospatial.build_geography import (
 )
 import numpy as np
 
-from src.catmosphere_storm.geospatial.geography import (
+from catmosphere_storm.geospatial.geography import (
     GEOGRAPHY_DIR,
     LAND_MASK_PATH,
     LAND_FRACTION_PATH,
@@ -110,7 +110,7 @@ def main(argv=None):
         generate_osm_land_fraction()
     print(f"OSM geography generated: {GEOGRAPHY_DIR}")
     if not args.skip_fraction:
-        from src.catmosphere_storm.geospatial.geography import require_geography
+        from catmosphere_storm.geospatial.geography import require_geography
 
         print("Geography fingerprint:", require_geography()["source_sha256"])
 
