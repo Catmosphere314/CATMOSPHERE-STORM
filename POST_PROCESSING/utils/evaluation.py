@@ -74,7 +74,7 @@ from POST_PROCESSING.utils.climada_utils import (
     from_simulations_storm_mod,
     read_storm_table,
 )
-from src.catmosphere_storm.common.siena_utils import (
+from catmosphere_storm.common.siena_utils import (
     TS_THRESHOLD_MS,
     C1_THRESHOLD_MS,
     C2_THRESHOLD_MS,

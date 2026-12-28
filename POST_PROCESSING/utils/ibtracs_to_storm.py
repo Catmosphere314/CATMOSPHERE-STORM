@@ -41,7 +41,7 @@ import os
 import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
-from src.catmosphere_storm.common.siena_utils import (
+from catmosphere_storm.common.siena_utils import (
     TS_THRESHOLD_MS,
     C1_THRESHOLD_MS,
     C2_THRESHOLD_MS,
