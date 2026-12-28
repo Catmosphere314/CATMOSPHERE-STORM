@@ -20,7 +20,7 @@ from scipy.optimize import minimize
 from src.catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 
 # Patch goes under CODE/, independently of process working directory.
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_ET_TRANSITION_PATH = PROJECT_ROOT / "DATA" / "parameters" / "et_transition.json"
 FEATURE_NAMES = ("lat", "lat_above_25", "lat_above_35", "SST", "VWS")
 SCHEMA_VERSION = 1

@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 import numpy as np
 
-GEOGRAPHY_DIR = Path(__file__).resolve().parents[1] / "geography"
+GEOGRAPHY_DIR = Path(__file__).resolve().parents[3] / "geography"
 LAND_MASK_PATH = GEOGRAPHY_DIR / "osm_land_0p01_packed.npy"
 LAND_FRACTION_PATH = GEOGRAPHY_DIR / "osm_landfrac_r100_0p05.npy"
 LAND_DIST_PATH = GEOGRAPHY_DIR / "osm_distland_0p05.npy"
