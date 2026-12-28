@@ -35,10 +35,10 @@ from pathlib import Path
 from typing import Optional, Tuple, Union
 
 import numpy as np
-from src.catmosphere_storm.forecast import config, pipeline
+from catmosphere_storm.forecast import config, pipeline
 import xarray as xr
 
-from src.catmosphere_storm.forecast import regrid
+from catmosphere_storm.forecast import regrid
 
 
 # =============================================================================

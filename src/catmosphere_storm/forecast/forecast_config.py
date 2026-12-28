@@ -31,7 +31,7 @@ Example forecast_config.json:
 
 import json
 import os
-from src.catmosphere_storm.common.siena_utils import normalize_phase, sample_env_year
+from catmosphere_storm.common.siena_utils import normalize_phase, sample_env_year
 
 
 def load_forecast_config(path):

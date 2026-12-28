@@ -19,7 +19,7 @@ import pandas as pd
 import xarray as xr
 from scipy.ndimage import gaussian_filter
 
-from src.catmosphere_storm.geospatial.geography import LAND_MASK_PATH, BINARY_RESOLUTION, is_land
+from catmosphere_storm.geospatial.geography import LAND_MASK_PATH, BINARY_RESOLUTION, is_land
 
 BASINS = ("NA", "WP", "EP", "NI", "SI", "SP")
 INDEX_TO_BASIN = dict(enumerate(("EP", "NA", "NI", "SI", "SP", "WP")))

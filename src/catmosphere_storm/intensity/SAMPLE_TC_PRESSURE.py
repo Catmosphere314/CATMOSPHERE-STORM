@@ -23,9 +23,9 @@ Performance notes:
 """
 
 import numpy as np
-from src.catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
+from catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
 from math import radians, cos, sin, asin, sqrt
-from src.catmosphere_storm.intensity.SAMPLE_RMAX import Add_Rmax
+from catmosphere_storm.intensity.SAMPLE_RMAX import Add_Rmax
 from scipy.stats import truncnorm
 from collections import OrderedDict
 from scipy.spatial import cKDTree
@@ -35,20 +35,20 @@ import warnings
 import sys
 import os
 from functools import lru_cache
-from src.catmosphere_storm.intensity.decay import (
+from catmosphere_storm.intensity.decay import (
     predict_storm_l,
     load_decay_parameters,
     WEIGHTS_PRESENT_FUTURE,
     DEFAULT_DECAY_PARAMETERS_PATH,
 )
-from src.catmosphere_storm.geospatial.land_fraction import get_land_fraction
-from src.catmosphere_storm.intensity.et_transition import ETTransitionPredictor, load_et_transitions
+from catmosphere_storm.geospatial.land_fraction import get_land_fraction
+from catmosphere_storm.intensity.et_transition import ETTransitionPredictor, load_et_transitions
 
 __location__ = os.path.realpath(os.getcwd())
 dir_path = __location__
 
 import random
-from src.catmosphere_storm.common.siena_utils import (
+from catmosphere_storm.common.siena_utils import (
     normalize_phase,
     phase_code,
     load_monthly_field,
@@ -137,7 +137,7 @@ def _get_pressure_backend():
 @lru_cache(maxsize=6)
 def _get_m0_model(basin):
     """One trusted calibrated model per basin and worker process."""
-    from src.catmosphere_storm.intensity.environmental import PressureModel
+    from catmosphere_storm.intensity.environmental import PressureModel
 
     model_path = os.path.join(
         dir_path, "pressure_models", f"{basin}_pressure_model.joblib"
@@ -149,7 +149,7 @@ def _get_m0_model(basin):
     return PressureModel.load(model_path)
 
 
-from src.catmosphere_storm.geospatial.geography import get_signed_distance_to_land
+from catmosphere_storm.geospatial.geography import get_signed_distance_to_land
 
 
 def distance_from_coast(lon, lat):

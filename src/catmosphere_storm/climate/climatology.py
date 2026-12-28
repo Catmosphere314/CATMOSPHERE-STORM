@@ -17,18 +17,18 @@ import cdsapi
 import pandas as pd
 import numpy as np
 import src.catmosphere_storm.climate.potential_intensity as potential_intensity
-from src.catmosphere_storm.common.siena_utils import (
+from catmosphere_storm.common.siena_utils import (
     save_yearly_field,
     save_env_pool,
     _env_yearly_dir,
     compute_relative_vorticity_spherical,
 )
 from pathlib import Path
-from src.catmosphere_storm.observations.harmonize_ibtracs import IBTrACSHarmonizer
-from src.catmosphere_storm.geospatial.geography import LAND_DIST_PATH
+from catmosphere_storm.observations.harmonize_ibtracs import IBTrACSHarmonizer
+from catmosphere_storm.geospatial.geography import LAND_DIST_PATH
 import pathlib
 import json
-from src.catmosphere_storm.climate.environment_grid import GLOBAL_LATITUDES, GLOBAL_LONGITUDES, regrid_to_025
+from catmosphere_storm.climate.environment_grid import GLOBAL_LATITUDES, GLOBAL_LONGITUDES, regrid_to_025
 
 
 
@@ -323,7 +323,7 @@ def _download_profile_data(dir_data, year_list):
         )
 
 
-from src.catmosphere_storm.geospatial.geography import get_signed_distance_to_land
+from catmosphere_storm.geospatial.geography import get_signed_distance_to_land
 
 
 def add_signed_dist2land(

@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 # ERA5 inputs remain available only for reproducing the old comparison.
 ERA5_LAND_MASK_PATH = Path("/home/mbaldacchino/data/era5_land_sea_mask.nc")
 ERA5_LAND_FRACTION_PATH = Path("/home/mbaldacchino/data/land_fraction_r100_0.05deg.nc")
-from src.catmosphere_storm.geospatial.geography import LAND_FRACTION_PATH
+from catmosphere_storm.geospatial.geography import LAND_FRACTION_PATH
 
 LAND_MASK_PATH = ERA5_LAND_MASK_PATH
 EARTH_RADIUS_KM = 6371.0088
@@ -495,7 +495,7 @@ def get_land_fraction(
     Passing a .nc path or an explicit xarray raster retains the legacy API.
     """
     if raster is None and Path(path).suffix == ".npy":
-        from src.catmosphere_storm.geospatial.geography import get_land_fraction as get_osm_fraction
+        from catmosphere_storm.geospatial.geography import get_land_fraction as get_osm_fraction
 
         return get_osm_fraction(lat, lon, path=path)
     if raster is None:

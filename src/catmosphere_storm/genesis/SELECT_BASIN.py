@@ -7,7 +7,7 @@ import numpy as np
 import random
 import os
 import sys
-from src.catmosphere_storm.common.siena_utils import normalize_phase, phase_code
+from catmosphere_storm.common.siena_utils import normalize_phase, phase_code
 
 
 __location__ = os.path.realpath(os.getcwd())
@@ -87,7 +87,7 @@ def Basins_WMO_forecast(
     -------
     Same as Basins_WMO: (storms, month_list, lat0, lat1, lon0, lon1)
     """
-    from src.catmosphere_storm.common.siena_utils import blended_genesis
+    from catmosphere_storm.common.siena_utils import blended_genesis
 
     basins = ["EP", "NA", "NI", "SI", "SP", "WP"]
     idx = basins.index(basin)

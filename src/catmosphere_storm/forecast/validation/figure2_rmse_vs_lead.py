@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
-from src.catmosphere_storm.forecast.validation import datasets
+from catmosphere_storm.forecast.validation import datasets
 
 
 def _spatial_rmse(diff: xr.DataArray) -> xr.DataArray:

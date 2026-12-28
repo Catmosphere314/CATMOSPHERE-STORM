@@ -7,11 +7,11 @@ This is the script for generating the genesis matrices in Python 3 (with Cartopy
 import numpy as np
 import os
 import sys
-from src.catmosphere_storm.geospatial.geography import is_land as osm_is_land
+from catmosphere_storm.geospatial.geography import is_land as osm_is_land
 import pandas as pd
 from scipy.interpolate import griddata
 import matplotlib.pyplot as plt
-from src.catmosphere_storm.common.siena_utils import load_monthly_field, load_field_with_year_fallback
+from catmosphere_storm.common.siena_utils import load_monthly_field, load_field_with_year_fallback
 from scipy.ndimage import zoom
 
 
@@ -822,15 +822,15 @@ def compute_gpi_field(basin, month, phase=None, env_year=None):
 ##################################################
 # ####   GLM    FITTING   ####
 ##################################################
-from src.catmosphere_storm.genesis import genesis_dataset as gd
+from catmosphere_storm.genesis import genesis_dataset as gd
 from pathlib import Path
 
 
 START_YEAR = int(os.environ.get("STORM_GENESIS_FIRST_YEAR", "1980"))
 END_YEAR = int(os.environ.get("STORM_GENESIS_LAST_YEAR", "2025"))
 
-from src.catmosphere_storm.intensity.environmental import BASIN_NAMES
-from src.catmosphere_storm.genesis import genesis_matrix as gm
+from catmosphere_storm.intensity.environmental import BASIN_NAMES
+from catmosphere_storm.genesis import genesis_matrix as gm
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 
@@ -955,7 +955,7 @@ def genesis_glm_fitting(
             os.path.join(__location__, "Monthly_mean_SST.nc"), config_basins["WP"]
         )
     if "SP" in basins:
-        from src.catmosphere_storm.genesis.genesis_complementary import sp_roni_from_proxy
+        from catmosphere_storm.genesis.genesis_complementary import sp_roni_from_proxy
 
         sp_mode = os.environ.get("STORM_SP_RONI_MODE", "era5_proxy").strip().lower()
         if sp_mode not in ("official", "calibrated_proxy", "era5_proxy"):
@@ -1040,7 +1040,7 @@ def genesis_glm_fitting(
                 "reference_month_days": config_basins[basin].reference_month_days,
             }
             if basin in ("WP", "SP"):
-                from src.catmosphere_storm.genesis.genesis_complementary import load_reference
+                from catmosphere_storm.genesis.genesis_complementary import load_reference
 
                 monthly_ref = load_reference(__location__)
                 # if monthly_ref["historical_period"] != [int(period[0]), int(period[1])]:

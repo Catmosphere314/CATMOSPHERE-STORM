@@ -4,10 +4,10 @@
 import numpy as np
 import random
 import os
-from src.catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
-from src.catmosphere_storm.common.siena_utils import normalize_phase
-from src.catmosphere_storm.genesis.genesis_matrix import _blend_genesis_with_env, compute_gpi_field
-from src.catmosphere_storm.geospatial.geography import is_land
+from catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
+from catmosphere_storm.common.siena_utils import normalize_phase
+from catmosphere_storm.genesis.genesis_matrix import _blend_genesis_with_env, compute_gpi_field
+from catmosphere_storm.geospatial.geography import is_land
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
 dir_path = __location__

@@ -23,7 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
-from src.catmosphere_storm.forecast.validation import datasets
+from catmosphere_storm.forecast.validation import datasets
 
 
 def _anomaly_per_calendar_month(

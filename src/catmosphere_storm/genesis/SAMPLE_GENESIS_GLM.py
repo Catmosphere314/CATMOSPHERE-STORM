@@ -20,9 +20,9 @@ import pandas as pd
 import statsmodels.api as sm
 import xarray as xr
 
-from src.catmosphere_storm.genesis import genesis_dataset as gd
-from src.catmosphere_storm.genesis.genesis_complementary import load_reference
-from src.catmosphere_storm.climate.seasonal_index_assembly import assemble_index
+from catmosphere_storm.genesis import genesis_dataset as gd
+from catmosphere_storm.genesis.genesis_complementary import load_reference
+from catmosphere_storm.climate.seasonal_index_assembly import assemble_index
 
 RAW_FEATURE = {"NA": "rsst", "EP": "rsst_bis", "WP": "eio_dynamic", "SP": "roni_ond"}
 
@@ -325,7 +325,7 @@ class GenesisGLMSampler:
             if calendar_years is not None:
                 physical_year = int(calendar_years[month])
             elif forecast_cfg is not None:
-                from src.catmosphere_storm.climate.season_scenarios import source_calendar_year
+                from catmosphere_storm.climate.season_scenarios import source_calendar_year
 
                 target = forecast_cfg.get("season_year_by_basin", {}).get(
                     self.basin, forecast_cfg["base_year"]

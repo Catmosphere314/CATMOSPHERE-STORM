@@ -107,7 +107,7 @@ def assemble_index(
 
     if basin == "SP":
         if reference is None:
-            from src.catmosphere_storm.genesis.genesis_complementary import load_reference
+            from catmosphere_storm.genesis.genesis_complementary import load_reference
 
             reference = load_reference(root)
         official = reference.get("roni_official_ond", {})

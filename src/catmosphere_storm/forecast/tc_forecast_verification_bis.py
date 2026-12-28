@@ -65,7 +65,7 @@ import xarray as xr
 from climada.hazard import TCTracks
 
 # from climada.util.coordinates import coord_on_land
-from src.catmosphere_storm.geospatial.fast_land_mask import FastLandMask
+from catmosphere_storm.geospatial.fast_land_mask import FastLandMask
 
 LOG = logging.getLogger(__name__)
 

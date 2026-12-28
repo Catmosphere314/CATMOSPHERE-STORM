@@ -28,7 +28,7 @@ from zipfile import ZipFile, BadZipFile
 
 import numpy as np
 
-from src.catmosphere_storm.geospatial.geography import (
+from catmosphere_storm.geospatial.geography import (
     GEOGRAPHY_DIR,
     LAND_MASK_PATH,
     LAND_FRACTION_PATH,
@@ -346,7 +346,7 @@ def generate_osm_land_fraction(
     radius_km=100.0,
 ):
     """Area-weighted spherical-cap average, using existing STORM-L kernel."""
-    from src.catmosphere_storm.geospatial.land_fraction import _compute_area_weighted
+    from catmosphere_storm.geospatial.land_fraction import _compute_area_weighted
 
     if radius_km != 100.0:
         raise ValueError("New radius requires new coefficient and raster contract")
@@ -422,7 +422,7 @@ def generate_osm_distland(
     workers=-1,
 ):
     """Compute the global distance to land in kilometres."""
-    from src.catmosphere_storm.geospatial.land_fraction import _compute_distance_to_land
+    from catmosphere_storm.geospatial.land_fraction import _compute_distance_to_land
 
     source = Path(source)
 
@@ -584,7 +584,7 @@ def main(argv=None):
         generate_osm_distland()
     print(f"OSM geography generated: {GEOGRAPHY_DIR}")
     if not args.skip_fraction:
-        from src.catmosphere_storm.geospatial.geography import require_geography
+        from catmosphere_storm.geospatial.geography import require_geography
 
         print("Geography fingerprint:", require_geography()["source_sha256"])
 

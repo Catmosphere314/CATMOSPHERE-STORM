@@ -19,8 +19,8 @@ from scipy import stats
 import os
 import sys
 import pandas as pd
-from src.catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
-from src.catmosphere_storm.intensity.pressure_episodes import identify_pressure_episodes
+from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
+from catmosphere_storm.intensity.pressure_episodes import identify_pressure_episodes
 
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
@@ -456,7 +456,7 @@ def TC_variables(
         print("Files do not exist in " + str(__location__) + ", please check directory")
         return
 
-    from src.catmosphere_storm.common.siena_utils import (
+    from catmosphere_storm.common.siena_utils import (
         build_phase_lookup,
         nearest_env_value,
         verify_phase_rates,

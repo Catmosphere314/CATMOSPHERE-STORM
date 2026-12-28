@@ -199,7 +199,7 @@ def candidate_years_from_files(
                     ok = False
                     break
         if ok and require_monthly_components:
-            from src.catmosphere_storm.climate.seasonal_index_assembly import component_path
+            from catmosphere_storm.climate.seasonal_index_assembly import component_path
 
             for b, active in basins_months.items():
                 if b in ("NA", "EP"):

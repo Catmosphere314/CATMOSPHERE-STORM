@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import xarray as xr
-from src.catmosphere_storm.geospatial.geography import is_land, get_land_fraction, require_geography
+from catmosphere_storm.geospatial.geography import is_land, get_land_fraction, require_geography
 
 BOUNDS = {
     "EP": (5, 60, 180, 285),

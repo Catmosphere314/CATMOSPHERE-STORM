@@ -12,15 +12,15 @@ SIENA VWS update:
 """
 
 import numpy as np
-from src.catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
-from src.catmosphere_storm.common.siena_utils import (
+from catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
+from catmosphere_storm.common.siena_utils import (
     normalize_phase,
     load_monthly_field,
     load_field_with_year_fallback,
 )
 import os
 import sys
-from src.catmosphere_storm.geospatial.geography import is_land
+from catmosphere_storm.geospatial.geography import is_land
 
 __location__ = os.path.realpath(os.getcwd())
 dir_path = __location__

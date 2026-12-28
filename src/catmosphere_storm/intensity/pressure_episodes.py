@@ -7,8 +7,8 @@ regression rows require three consecutive eligible points within the same run.
 
 from __future__ import annotations
 import numpy as np
-from src.catmosphere_storm.geospatial.geography import is_land
-from src.catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
+from catmosphere_storm.geospatial.geography import is_land
+from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 
 
 def identify_pressure_episodes(

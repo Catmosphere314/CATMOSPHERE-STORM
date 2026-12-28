@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from scipy.optimize import minimize
-from src.catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
+from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 
 # Patch goes under CODE/, independently of process working directory.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]

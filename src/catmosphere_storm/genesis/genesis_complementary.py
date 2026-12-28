@@ -21,8 +21,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from src.catmosphere_storm.genesis import genesis_dataset as gd
-from src.catmosphere_storm.climate.seasonal_index_assembly import MONTHLY_STEMS, component_path
+from catmosphere_storm.genesis import genesis_dataset as gd
+from catmosphere_storm.climate.seasonal_index_assembly import MONTHLY_STEMS, component_path
 
 REFERENCE_FILENAME = "_monthly_reference.json"
 RONI_REF_YEARS = (1991, 2020)
@@ -445,7 +445,7 @@ def sp_roni_from_proxy(root, cfg):
     #     )
 
     # Import locally to make the training/runtime definition unambiguously identical.
-    from src.catmosphere_storm.climate.seasonal_index_assembly import assemble_index
+    from catmosphere_storm.climate.seasonal_index_assembly import assemble_index
 
     season_cache = {}
     rows = []

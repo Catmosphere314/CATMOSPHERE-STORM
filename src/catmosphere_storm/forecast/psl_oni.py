@@ -44,11 +44,15 @@ try:
     import src.catmosphere_storm.forecast.config as config
 except ImportError:  # pragma: no cover
     import config
+    
 
 logger = logging.getLogger(__name__)
 
 PSL_NINA34_URL = "https://psl.noaa.gov/data/correlation/nina34.anom.data"
-DEFAULT_CACHE = src.catmosphere_storm.forecast.config.DATA_DIR / "psl_nina34.txt"
+
+from . import config
+
+DEFAULT_CACHE = config.DATA_DIR / "psl_nina34.txt"
 
 
 # =============================================================================
