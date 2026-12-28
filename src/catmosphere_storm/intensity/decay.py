@@ -12,7 +12,7 @@ from pathlib import Path
 from catmosphere_storm.geospatial.land_fraction import get_land_fraction, LAND_FRACTION_PATH
 from catmosphere_storm.geospatial.geography import is_land, LAND_MASK_PATH, geography_provenance
 from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
-
+from catmosphere_storm.paths import PARAMETERS_DIR
 
 __location__ = os.getcwd()
 
@@ -20,7 +20,7 @@ __location__ = os.getcwd()
 WEIGHTS_PRESENT_FUTURE = [0.2, 0.8]  # calibration and simulator must match
 KT_TO_MS = 0.5144444444
 DEFAULT_DECAY_PARAMETERS_PATH = (
-    Path(__file__).resolve().parents[3] / "DATA" / "parameters" / "storm_l_decay.json"
+    PARAMETERS_DIR / "storm_l_decay.json"
 )
 
 
