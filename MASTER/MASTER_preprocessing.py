@@ -33,6 +33,7 @@ from catmosphere_storm.intensity.et_transition import (
     save_et_transitions,
     DEFAULT_ET_TRANSITION_PATH,
 )
+from catmosphere_storm.paths import INPUT_FILE
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX FOR MASTER FOLDER?
 dir_path = __location__
@@ -49,7 +50,7 @@ dir_path = __location__
     months_for_coef_PRESS,
     generation_phase,
     genesis_weighting,
-) = import_data.input_data("input.dat")
+) = import_data.input_data(INPUT_FILE)
 
 require_geography()  # Fail before hours of preprocessing if mask files are missing
 TC_file = "IBTrACS." + str(period[0]) + "_" + str(period[1]) + "v04r01_harmonized.nc"

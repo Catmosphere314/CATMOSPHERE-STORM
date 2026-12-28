@@ -154,9 +154,10 @@ def _run_single_job_historical(
     # random genesis months — incomplete and non-reproducible).
     # Read from input.dat to stay in sync with preprocessing.
     import catmosphere_storm.common.import_data as import_data
+    from catmosphere_storm.paths import INPUT_FILE
 
     _BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
-    _input = import_data.input_data("input.dat")
+    _input = import_data.input_data(INPUT_FILE)
     _months_all = _input[4]  # months is the 5th return value
     _basin_idx = _BASIN_NAMES.index(basin)
     active_months = _months_all[_basin_idx]
@@ -371,9 +372,9 @@ def _run_single_job_forecast(
     # random genesis months — incomplete and non-reproducible).
     # Read from input.dat to stay in sync with preprocessing.
     import catmosphere_storm.common.import_data as import_data
-
+    from catmosphere_storm.paths import INPUT_FILE
     _BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
-    _input = import_data.input_data("input.dat")
+    _input = import_data.input_data(INPUT_FILE)
     _months_all = _input[4]  # months is the 5th return value
     _basin_idx = _BASIN_NAMES.index(basin)
     active_months = _months_all[_basin_idx]
@@ -639,8 +640,9 @@ def main():
     # GLM: one climate-conditioned catalogue, not three separately phase-
     # conditioned catalogues. An explicit season-year list can restrict ENSO.
     import catmosphere_storm.common.import_data as import_data
+    from catmosphere_storm.paths import INPUT_FILE
 
-    _input = import_data.input_data("input.dat")
+    _input = import_data.input_data(INPUT_FILE)
     genesis_mode = _input[-1]
     valid_seasons = None
     if genesis_mode == "GLM":

@@ -14,7 +14,7 @@ import sys
 import catmosphere_storm.common.import_data as import_data
 import catmosphere_storm.climate.climatology as climatology
 from catmosphere_storm.geospatial.geography import require_geography
-
+from catmosphere_storm.paths import INPUT_FILE
 
 __location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
 dir_path = __location__
@@ -31,7 +31,7 @@ dir_path = __location__
     months_for_coef_PRESS,
     generation_phase,
     genesis_weighting,
-) = import_data.input_data("input.dat")
+) = import_data.input_data(INPUT_FILE)
 
 print("period:", period)
 print("climate_index:", climate_index)
