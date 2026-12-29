@@ -21,10 +21,7 @@ import sys
 import pandas as pd
 from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 from catmosphere_storm.intensity.pressure_episodes import identify_pressure_episodes
-
-
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 # Basin indices:
 # 0 = EP = Eastern Pacific
@@ -426,34 +423,34 @@ def TC_variables(
 
     try:
         latlist = np.load(
-            os.path.join(__location__, "LATLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "LATLIST_INTERP.npy"), allow_pickle=True
         ).item()
         lonlist = np.load(
-            os.path.join(__location__, "LONLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "LONLIST_INTERP.npy"), allow_pickle=True
         ).item()
         windlist = np.load(
-            os.path.join(__location__, "WINDLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "WINDLIST_INTERP.npy"), allow_pickle=True
         ).item()
         preslist = np.load(
-            os.path.join(__location__, "PRESLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "PRESLIST_INTERP.npy"), allow_pickle=True
         ).item()
         rmaxlist = np.load(
-            os.path.join(__location__, "RMAXLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "RMAXLIST_INTERP.npy"), allow_pickle=True
         ).item()
         monthlist = np.load(
-            os.path.join(__location__, "MONTHLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "MONTHLIST_INTERP.npy"), allow_pickle=True
         ).item()
         basinlist = np.load(
-            os.path.join(__location__, "BASINLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "BASINLIST_INTERP.npy"), allow_pickle=True
         ).item()
         yearlist = np.load(
-            os.path.join(__location__, "YEARLIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "YEARLIST_INTERP.npy"), allow_pickle=True
         ).item()
         timelist = np.load(
-            os.path.join(__location__, "TIMELIST_INTERP.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "TIMELIST_INTERP.npy"), allow_pickle=True
         ).item()
     except FileNotFoundError:
-        print("Files do not exist in " + str(__location__) + ", please check directory")
+        print("Files do not exist in " + str(DATA_ROOT) + ", please check directory")
         return
 
     from catmosphere_storm.common.siena_utils import (
@@ -466,7 +463,7 @@ def TC_variables(
 
     if latitudes is None or longitudes is None:
         try:
-            ds = xr.open_dataset(os.path.join(__location__, "Monthly_mean_SST.nc"))
+            ds = xr.open_dataset(os.path.join(DATA_ROOT, "Monthly_mean_SST.nc"))
             latitudes = ds.latitude.values
             longitudes = ds.longitude.values
             ds.close()
@@ -675,7 +672,7 @@ def TC_variables(
             pressure_mslp,
             latitudes,
             longitudes,
-            __location__,
+            DATA_ROOT,
         )
     else:
         raise ValueError(
@@ -729,7 +726,7 @@ def TC_variables(
         assert np.all(sidecar["on_land"] == 0)
         assert np.all(sidecar["wind_ms"] >= TS_THRESHOLD_MS)
     np.savez_compressed(
-        os.path.join(__location__, "TC_PRESSURE_OBSERVATIONS.npz"), **sidecar
+        os.path.join(DATA_ROOT, "TC_PRESSURE_OBSERVATIONS.npz"), **sidecar
     )
     print(
         f"Saved {len(sidecar['DP0']):,} ocean TS pressure records "
@@ -827,23 +824,23 @@ def TC_variables(
                         radius[2].append(rmaxlist[i][j])
 
     print("genesis per basin: ", genesis_poisson)
-    np.save(os.path.join(__location__, "RMAX_PRESSURE.npy"), radius)
+    np.save(os.path.join(DATA_ROOT, "RMAX_PRESSURE.npy"), radius)
     np.savetxt(
-        os.path.join(__location__, "POISSON_GENESIS_PARAMETERS.txt"), genesis_poisson
+        os.path.join(DATA_ROOT, "POISSON_GENESIS_PARAMETERS.txt"), genesis_poisson
     )
     np.save(
-        os.path.join(__location__, "POISSON_GENESIS_PARAMETERS_PHASE.npy"),
+        os.path.join(DATA_ROOT, "POISSON_GENESIS_PARAMETERS_PHASE.npy"),
         poisson_phase_rate,
     )
-    np.save(os.path.join(__location__, "TC_TRACK_VARIABLES.npy"), track)
-    np.save(os.path.join(__location__, "TC_PRESSURE_VARIABLES.npy"), pressure)
-    np.save(os.path.join(__location__, "DP0_PRES_GENESIS.npy"), genesis_pres_var)
-    np.save(os.path.join(__location__, "DP_GEN.npy"), genesis_dpres)
-    np.save(os.path.join(__location__, "PRES_GEN.npy"), genesis_pressure)
-    np.save(os.path.join(__location__, "GEN_LOC.npy"), genesis_loc)
-    np.save(os.path.join(__location__, "GEN_LOC_PHASE.npy"), genesis_loc_phase)
-    np.save(os.path.join(__location__, "GENESIS_WIND.npy"), genesis_wind)
-    np.save(os.path.join(__location__, "GENESIS_MONTHS.npy"), months)
+    np.save(os.path.join(DATA_ROOT, "TC_TRACK_VARIABLES.npy"), track)
+    np.save(os.path.join(DATA_ROOT, "TC_PRESSURE_VARIABLES.npy"), pressure)
+    np.save(os.path.join(DATA_ROOT, "DP0_PRES_GENESIS.npy"), genesis_pres_var)
+    np.save(os.path.join(DATA_ROOT, "DP_GEN.npy"), genesis_dpres)
+    np.save(os.path.join(DATA_ROOT, "PRES_GEN.npy"), genesis_pressure)
+    np.save(os.path.join(DATA_ROOT, "GEN_LOC.npy"), genesis_loc)
+    np.save(os.path.join(DATA_ROOT, "GEN_LOC_PHASE.npy"), genesis_loc_phase)
+    np.save(os.path.join(DATA_ROOT, "GENESIS_WIND.npy"), genesis_wind)
+    np.save(os.path.join(DATA_ROOT, "GENESIS_MONTHS.npy"), months)
     np.save(
-        os.path.join(__location__, "GENESIS_MONTHS_PHASE.npy"), genesis_months_phase
+        os.path.join(DATA_ROOT, "GENESIS_MONTHS_PHASE.npy"), genesis_months_phase
     )

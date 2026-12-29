@@ -43,9 +43,7 @@ from catmosphere_storm.intensity.decay import (
 )
 from catmosphere_storm.geospatial.land_fraction import get_land_fraction
 from catmosphere_storm.intensity.et_transition import ETTransitionPredictor, load_et_transitions
-
-__location__ = os.path.realpath(os.getcwd())
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 import random
 from catmosphere_storm.common.siena_utils import (
@@ -140,7 +138,7 @@ def _get_m0_model(basin):
     from catmosphere_storm.intensity.environmental import PressureModel
 
     model_path = os.path.join(
-        dir_path, "pressure_models", f"{basin}_pressure_model.joblib"
+        DATA_ROOT, "pressure_models", f"{basin}_pressure_model.joblib"
     )
     if not os.path.exists(model_path):
         raise FileNotFoundError(
@@ -184,7 +182,7 @@ def _load_field_cached(stem, month, phase=None, env_year=None, strict_year=False
     if strict_year and env_year is not None:
         _stem = stem.replace("Monthly_mean_", "")
         file_path = os.path.join(
-            dir_path, "env_yearly", f"{_stem}_{env_year}_{month}.npy"
+            DATA_ROOT, "env_yearly", f"{_stem}_{env_year}_{month}.npy"
         )
         if not os.path.exists(file_path):
             raise FileNotFoundError(
@@ -196,10 +194,10 @@ def _load_field_cached(stem, month, phase=None, env_year=None, strict_year=False
             if env_year is not None:
                 _stem = stem.replace("Monthly_mean_", "")
                 val = load_field_with_year_fallback(
-                    dir_path, _stem, month, phase=phase, env_year=env_year
+                    DATA_ROOT, _stem, month, phase=phase, env_year=env_year
                 )
             else:
-                val = load_monthly_field(dir_path, stem, month, phase=phase)
+                val = load_monthly_field(DATA_ROOT, stem, month, phase=phase)
         except Exception:
             val = None
 
@@ -600,20 +598,20 @@ def TC_pressure(
     missing_et_sst_land = 0
     JM_pressure = (
         np.load(
-            os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy"),
+            os.path.join(DATA_ROOT, "COEFFICIENTS_JM_PRESSURE.npy"),
             allow_pickle=True,
         ).item()
         if backend == "legacy"
         else None
     )
     Genpres = np.load(
-        os.path.join(__location__, "DP0_PRES_GENESIS.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "DP0_PRES_GENESIS.npy"), allow_pickle=True
     ).item()
     WPR_coefficients = np.load(
-        os.path.join(__location__, "COEFFICIENTS_WPR_PER_MONTH.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "COEFFICIENTS_WPR_PER_MONTH.npy"), allow_pickle=True
     ).item()
     Genwind = np.load(
-        os.path.join(__location__, "GENESIS_WIND.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "GENESIS_WIND.npy"), allow_pickle=True
     ).item()
 
     intlist = [5, 3, 2, 5, 5, 5]

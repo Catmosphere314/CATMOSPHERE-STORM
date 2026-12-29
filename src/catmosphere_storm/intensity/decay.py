@@ -14,8 +14,6 @@ from catmosphere_storm.geospatial.geography import is_land, LAND_MASK_PATH, geog
 from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 from catmosphere_storm.paths import PARAMETERS_DIR
 
-__location__ = os.getcwd()
-
 
 WEIGHTS_PRESENT_FUTURE = [0.2, 0.8]  # calibration and simulator must match
 KT_TO_MS = 0.5144444444

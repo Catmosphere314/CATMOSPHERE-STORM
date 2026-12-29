@@ -21,9 +21,7 @@ from catmosphere_storm.common.siena_utils import (
 import os
 import sys
 from catmosphere_storm.geospatial.geography import is_land
-
-__location__ = os.path.realpath(os.getcwd())
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 _BASIN_BOUNDS = {
     "EP": (5, 60, 180, 285),
@@ -56,7 +54,7 @@ def _load_vws_cached(month, phase=None, env_year=None):
 
     try:
         val = load_field_with_year_fallback(
-            dir_path, "VWS", month, phase=phase, env_year=env_year
+            DATA_ROOT, "VWS", month, phase=phase, env_year=env_year
         )
     except Exception:
         val = None
@@ -112,7 +110,7 @@ def _get_track_coefficients():
     global _TRACK_COEFF_CACHE
     if _TRACK_COEFF_CACHE is None:
         _TRACK_COEFF_CACHE = np.load(
-            os.path.join(__location__, "TRACK_COEFFICIENTS.npy"),
+            os.path.join(DATA_ROOT, "TRACK_COEFFICIENTS.npy"),
             allow_pickle=True,
             encoding="latin1",
         ).item()

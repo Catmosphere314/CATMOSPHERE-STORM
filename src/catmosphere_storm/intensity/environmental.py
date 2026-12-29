@@ -26,12 +26,10 @@ from pathlib import Path
 import joblib
 from scipy import stats
 from scipy.optimize import minimize
-
+from catmosphere_storm.paths import DATA_ROOT
 
 pd.options.mode.chained_assignment = None  # default='warn'
 
-__location__ = os.path.realpath(os.getcwd())
-dir_path = __location__
 
 
 def monthly_mean_pressure_STORM(data):
@@ -56,7 +54,7 @@ def monthly_mean_pressure_STORM(data):
 
         mean_matrix = mean_matrix / nyear
         np.savetxt(
-            os.path.join(__location__, "Monthly_mean_MSLP_" + str(month + 1) + ".txt"),
+            os.path.join(DATA_ROOT, "Monthly_mean_MSLP_" + str(month + 1) + ".txt"),
             mean_matrix,
         )
 
@@ -90,7 +88,7 @@ def monthly_mean_pressure(data):
         # save to a txt
         mean_matrix = month_mean.msl.values / 100  # convert to milibars
         np.savetxt(
-            os.path.join(__location__, "Monthly_mean_MSLP_" + str(nmonth1) + ".txt"),
+            os.path.join(DATA_ROOT, "Monthly_mean_MSLP_" + str(nmonth1) + ".txt"),
             mean_matrix,
         )
 
@@ -116,7 +114,7 @@ def monthly_mean_sst_STORM(data, nyear):
 
         mean_matrix = mean_matrix / nyear
         np.savetxt(
-            os.path.join(__location__, "Monthly_mean_SST_" + str(month + 1) + ".txt"),
+            os.path.join(DATA_ROOT, "Monthly_mean_SST_" + str(month + 1) + ".txt"),
             mean_matrix,
         )
 
@@ -150,7 +148,7 @@ def monthly_mean_sst(data):
         # save to a txt
         mean_matrix = month_mean.sst.values
         np.savetxt(
-            os.path.join(__location__, "Monthly_mean_SST_" + str(nmonth1) + ".txt"),
+            os.path.join(DATA_ROOT, "Monthly_mean_SST_" + str(nmonth1) + ".txt"),
             mean_matrix,
         )
 
@@ -184,7 +182,7 @@ def monthly_mean_vws(data):
         # save to a txt
         mean_matrix = month_mean.vws.values
         np.savetxt(
-            os.path.join(__location__, "Monthly_mean_VWS_" + str(nmonth1) + ".txt"),
+            os.path.join(DATA_ROOT, "Monthly_mean_VWS_" + str(nmonth1) + ".txt"),
             mean_matrix,
         )
 
@@ -221,7 +219,7 @@ def monthly_mean_rh(data):
         mean_matrix = month_mean.r.values
         print(mean_matrix)
         np.savetxt(
-            os.path.join(__location__, "Monthly_mean_RH600_" + str(nmonth1) + ".txt"),
+            os.path.join(DATA_ROOT, "Monthly_mean_RH600_" + str(nmonth1) + ".txt"),
             mean_matrix,
         )
 
@@ -269,28 +267,28 @@ def wind_pressure_relationship(idx_basin, months):
     This script saves the coefficients list for the wind-pressure relationship, per month as an npy-file.
     """
     latlist = np.load(
-        os.path.join(__location__, "LATLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "LATLIST_INTERP.npy"), allow_pickle=True
     ).item()
     lonlist = np.load(
-        os.path.join(__location__, "LONLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "LONLIST_INTERP.npy"), allow_pickle=True
     ).item()
     windlist = np.load(
-        os.path.join(__location__, "WINDLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "WINDLIST_INTERP.npy"), allow_pickle=True
     ).item()
     preslist = np.load(
-        os.path.join(__location__, "PRESLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "PRESLIST_INTERP.npy"), allow_pickle=True
     ).item()
     monthlist = np.load(
-        os.path.join(__location__, "MONTHLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "MONTHLIST_INTERP.npy"), allow_pickle=True
     ).item()
     basinlist = np.load(
-        os.path.join(__location__, "BASINLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "BASINLIST_INTERP.npy"), allow_pickle=True
     ).item()
     timelist = np.load(
-        os.path.join(__location__, "TIMELIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "TIMELIST_INTERP.npy"), allow_pickle=True
     ).item()
 
-    mslp = xr.open_dataset(os.path.join(__location__, "Monthly_mean_MSLP.nc"))
+    mslp = xr.open_dataset(os.path.join(DATA_ROOT, "Monthly_mean_MSLP.nc"))
 
     lon = mslp.longitude.values
     lat = mslp.latitude.values
@@ -434,12 +432,12 @@ def wind_pressure_relationship(idx_basin, months):
                 b_lat,
             ]
     np.save(
-        os.path.join(__location__, "COEFFICIENTS_WPR_PER_MONTH.npy"),
+        os.path.join(DATA_ROOT, "COEFFICIENTS_WPR_PER_MONTH.npy"),
         coeff_list,
     )
 
     np.save(
-        os.path.join(__location__, "WPR_FIT_RESULTS.npy"),
+        os.path.join(DATA_ROOT, "WPR_FIT_RESULTS.npy"),
         fit_results,
     )
 
@@ -483,25 +481,25 @@ def calculate_MPI_fields(idx_basin, months, months_for_coef, mpi_bounds):
     # =============================================================================
     # Calculate the MPI and SST - NOTE: THIS PART TAKES VERY LOOONG
     # =============================================================================
-    data = xr.open_dataset(os.path.join(__location__, "Monthly_mean_SST.nc"))
+    data = xr.open_dataset(os.path.join(DATA_ROOT, "Monthly_mean_SST.nc"))
 
     lon = data.longitude.values
     lat = data.latitude.values
     data.close()
     latlist = np.load(
-        os.path.join(__location__, "LATLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "LATLIST_INTERP.npy"), allow_pickle=True
     ).item()
     lonlist = np.load(
-        os.path.join(__location__, "LONLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "LONLIST_INTERP.npy"), allow_pickle=True
     ).item()
     monthlist = np.load(
-        os.path.join(__location__, "MONTHLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "MONTHLIST_INTERP.npy"), allow_pickle=True
     ).item()
     basinlist = np.load(
-        os.path.join(__location__, "BASINLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "BASINLIST_INTERP.npy"), allow_pickle=True
     ).item()
     preslist = np.load(
-        os.path.join(__location__, "PRESLIST_INTERP.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "PRESLIST_INTERP.npy"), allow_pickle=True
     ).item()
 
     sst_list = {i: [] for i in range(0, 6)}
@@ -514,10 +512,10 @@ def calculate_MPI_fields(idx_basin, months, months_for_coef, mpi_bounds):
 
     for month in range(1, 13):
         MSLP_field_all[month] = np.loadtxt(
-            os.path.join(__location__, "Monthly_mean_MSLP_" + str(month) + ".txt")
+            os.path.join(DATA_ROOT, "Monthly_mean_MSLP_" + str(month) + ".txt")
         )
         SST_field_all[month] = np.loadtxt(
-            os.path.join(__location__, "Monthly_mean_SST_" + str(month) + ".txt")
+            os.path.join(DATA_ROOT, "Monthly_mean_SST_" + str(month) + ".txt")
         )
 
     for i in range(len(latlist)):
@@ -611,7 +609,7 @@ def calculate_MPI_fields(idx_basin, months, months_for_coef, mpi_bounds):
                 print("Too few items")
 
     np.save(
-        os.path.join(__location__, "COEFFICIENTS_MPI_PRESSURE_DROP_MONTH.npy"), coeflist
+        os.path.join(DATA_ROOT, "COEFFICIENTS_MPI_PRESSURE_DROP_MONTH.npy"), coeflist
     )
     # =============================================================================
     #  Calculate the new MPI in hPa
@@ -654,7 +652,7 @@ def calculate_MPI_fields(idx_basin, months, months_for_coef, mpi_bounds):
             PC_MATRIX[PC_MATRIX < boundary] = boundary
 
             np.savetxt(
-                os.path.join(__location__, "MPI_FIELDS_" + str(idx) + str(m) + ".txt"),
+                os.path.join(DATA_ROOT, "MPI_FIELDS_" + str(idx) + str(m) + ".txt"),
                 PC_MATRIX,
             )
 
@@ -885,8 +883,8 @@ def _select_lambda_pressure_cv(df_basin, lambda_grid=None, min_fold_size=20):
 # observations sampled at another cadence without a new fit and sampler.
 
 
-PRESSURE_MODEL_DIR = Path(__location__) / "pressure_models"
-PRESSURE_OBSERVATIONS_PATH = Path(__location__) / "TC_PRESSURE_OBSERVATIONS.npz"
+PRESSURE_MODEL_DIR = Path(DATA_ROOT) / "pressure_models"
+PRESSURE_OBSERVATIONS_PATH = Path(DATA_ROOT) / "TC_PRESSURE_OBSERVATIONS.npz"
 BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
 
 

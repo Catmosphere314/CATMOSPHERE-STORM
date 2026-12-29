@@ -17,9 +17,8 @@ cache. Was: loaded from disk on every Add_Rmax call (once per storm).
 import numpy as np
 import os
 import sys
+from catmosphere_storm.paths import DATA_ROOT
 
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
 # Module-level cache: load RMAX_PRESSURE.npy once
 _RMAX_CACHE = None
 
@@ -29,7 +28,7 @@ def _get_rmax_pres():
     global _RMAX_CACHE
     if _RMAX_CACHE is None:
         _RMAX_CACHE = np.load(
-            os.path.join(__location__, "RMAX_PRESSURE.npy"), allow_pickle=True
+            os.path.join(DATA_ROOT, "RMAX_PRESSURE.npy"), allow_pickle=True
         ).item()
     return _RMAX_CACHE
 

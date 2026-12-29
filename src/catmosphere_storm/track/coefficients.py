@@ -35,9 +35,7 @@ import pandas as pd
 import catmosphere_storm.observations.preprocessing as preprocessing
 import os
 import sys
-
-__location__ = os.path.realpath(os.getcwd()) #TEMP FIX?
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 def track_coefficients():
     """
@@ -53,7 +51,7 @@ def track_coefficients():
     """
     step = 5.0
     data = np.load(
-        os.path.join(__location__, "TC_TRACK_VARIABLES.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "TC_TRACK_VARIABLES.npy"), allow_pickle=True
     ).item()
     coefficients_list = {i: [] for i in range(0, 6)}
 
@@ -183,4 +181,4 @@ def track_coefficients():
 
         coefficients_list[idx] = coeff_array
 
-    np.save(os.path.join(__location__, "TRACK_COEFFICIENTS.npy"), coefficients_list)
+    np.save(os.path.join(DATA_ROOT, "TRACK_COEFFICIENTS.npy"), coefficients_list)
