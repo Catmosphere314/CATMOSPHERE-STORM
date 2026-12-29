@@ -7,6 +7,7 @@ dependencies:
   - numpy
   - pandas
   - scipy
+  - climada
   - scikit-learn
   - matplotlib
   - netcdf4
@@ -15,7 +16,10 @@ dependencies:
   - xarray
   - cdsapi
   - cartopy
-  - ckdtree
+  - scipy
+  - joblib
+  - requests
+  - statsmodels 
   - geopandas
   - fiona
   - gdal
