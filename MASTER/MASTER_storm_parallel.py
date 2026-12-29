@@ -295,7 +295,7 @@ def _run_single_job_historical(
     TC_data = validate_simulation_output(data=TC_data, genesis_mode=genesis_mode)
     np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
     if genesis_mode == "GLM":
-        _write_scenario_sidecars(outpath, scenario_records)
+        _write_scenario_sidecars(outpath, scenario_records, genesis_mode)
 
     elapsed = time.time() - t0
     n_storms = (
@@ -554,7 +554,7 @@ def _run_single_job_forecast(
     TC_data = validate_simulation_output(TC_data, genesis_mode)
     np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
     if genesis_mode == "GLM":
-        _write_scenario_sidecars(outpath, scenario_records)
+        _write_scenario_sidecars(outpath, scenario_records, genesis_mode)
 
     elapsed = time.time() - t0
     n_storms = len(np.unique(TC_data[:, [0, 2]], axis=0)) if len(TC_data) else 0

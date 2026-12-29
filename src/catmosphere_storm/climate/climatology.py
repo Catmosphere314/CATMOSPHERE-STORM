@@ -34,7 +34,7 @@ from catmosphere_storm.paths import DATA_ROOT
 
 def _get_ibtracs(url, local_path, file_name):
     # Specify the local file path where you want to save the downloaded file
-    local_file_path = local_path + file_name
+    local_file_path = local_path / file_name
 
     if not Path(local_file_path).is_file():
         # Send an HTTP GET request to the URL
@@ -92,7 +92,7 @@ def _get_climate_index(url, local_path):
     # delete non registered values -999
     climate_index0 = climate_index0[climate_index0["climate_index"] != -999]
     climate_index0 = climate_index0[climate_index0["climate_index"] != -99]
-    climate_index0.to_csv(local_path + "/climate_index.csv")
+    climate_index0.to_csv(local_path / "climate_index.csv")
     print(f"File '{url}' downloaded successfully.")
 
 
@@ -372,7 +372,7 @@ def climatology_data(year):
     _download_profile_data(local_path, year_list)
 
     # download data from IBTrACS
-    file_name = "/IBTrACS.ALL.v04r01.nc"
+    file_name = "IBTrACS.ALL.v04r01.nc"
 
     _get_ibtracs(
         "https://www.ncei.noaa.gov/data/international-best-track-archive-for-climate-stewardship-ibtracs/v04r01/access/netcdf/",
@@ -380,13 +380,13 @@ def climatology_data(year):
         file_name,
     )
 
-    ibtracs_processed_path = local_path + f"/IBTrACS.{str(year[0])}_{str(year[1])}v04r01_harmonized.nc"
+    ibtracs_processed_path = local_path / f"IBTrACS.{str(year[0])}_{str(year[1])}v04r01_harmonized.nc"
 
     if Path(ibtracs_processed_path).is_file():
         print("IBTRACS already processed")
     else:
         # open file of IBStrack
-        cyclones = xr.open_dataset(local_path + file_name).compute()
+        cyclones = xr.open_dataset(local_path / file_name).compute()
         
         # Select storms by actual calendar year of first observation,
         # not by the IBTrACS seasonal label.
@@ -435,9 +435,9 @@ def climatology_data(year):
         )
 
         cleaned_ibtracs = h.fit_transform(filtered_cyclones)
-        h.save(local_path + "/ibtracs_harmonizer.json")
+        h.save(local_path / "ibtracs_harmonizer.json")
         h.export(cleaned_ibtracs, ibtracs_processed_path)
-        diag_path = local_path + "/DATA/diagnostics/IbtracsHarmonizer"
+        diag_path = local_path / "DATA/diagnostics/IbtracsHarmonizer"
         
         
         path = pathlib.Path(diag_path)

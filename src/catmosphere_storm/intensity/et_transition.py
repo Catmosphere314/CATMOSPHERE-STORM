@@ -20,7 +20,7 @@ from scipy.optimize import minimize
 from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 
 # Patch goes under CODE/, independently of process working directory.
-from catmosphere_storm.paths import PARAMETERS_DIR
+from catmosphere_storm.paths import PARAMETERS_DIR, DATA_ROOT
 DEFAULT_ET_TRANSITION_PATH = PARAMETERS_DIR / "et_transition.json"
 FEATURE_NAMES = ("lat", "lat_above_25", "lat_above_35", "SST", "VWS")
 SCHEMA_VERSION = 1
@@ -90,7 +90,7 @@ def extract_transition_episodes(
     ibtracs: xr.Dataset,
     basins=("NA", "WP", "SI", "SP"),
     *,
-    base_dir=PROJECT_ROOT,
+    base_dir=DATA_ROOT,
     max_gap_hours=6.0,
     first_episode_only=True,
     ts_threshold_ms=TS_THRESHOLD_MS,
