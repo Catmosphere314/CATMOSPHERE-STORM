@@ -20,8 +20,8 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-import src.catmosphere_storm.forecast.config as config
-import src.catmosphere_storm.forecast.regrid as regrid
+import catmosphere_storm.forecast.config as config
+import catmosphere_storm.forecast.regrid as regrid
 
 logger = logging.getLogger(__name__)
 

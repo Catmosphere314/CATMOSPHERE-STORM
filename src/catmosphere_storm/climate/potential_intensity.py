@@ -19,7 +19,7 @@ Copyright (C) 2026 Mathys Baldacchino
 import os
 import numpy as np
 import warnings
-import src.catmosphere_storm.climate.climatology as climatology
+import catmosphere_storm.climate.climatology as climatology
 import xarray as xr
 from scipy.ndimage import zoom
 

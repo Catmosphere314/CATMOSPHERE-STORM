@@ -17,10 +17,10 @@ import logging
 from pathlib import Path
 from typing import List
 
-import src.catmosphere_storm.forecast.config as config
-import src.catmosphere_storm.forecast.cds_download as cds_download
-import src.catmosphere_storm.forecast.climatology as climatology
-import src.catmosphere_storm.forecast.bias_correction as bias_correction
+import catmosphere_storm.forecast.config as config
+import catmosphere_storm.forecast.cds_download as cds_download
+import catmosphere_storm.forecast.climatology as climatology
+import catmosphere_storm.forecast.bias_correction as bias_correction
 
 logging.basicConfig(
     level=logging.INFO,

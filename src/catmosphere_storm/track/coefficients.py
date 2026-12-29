@@ -32,7 +32,7 @@ CHANGE LOG (VWS track update):
 import numpy as np
 from scipy.stats import norm
 import pandas as pd
-import src.catmosphere_storm.observations.preprocessing as preprocessing
+import catmosphere_storm.observations.preprocessing as preprocessing
 import os
 import sys
 

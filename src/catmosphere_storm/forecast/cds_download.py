@@ -16,7 +16,7 @@ from typing import List
 
 import cdsapi
 
-import src.catmosphere_storm.forecast.config as config
+import catmosphere_storm.forecast.config as config
 
 logger = logging.getLogger(__name__)
 

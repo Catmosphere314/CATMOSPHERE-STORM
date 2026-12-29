@@ -14,7 +14,7 @@ from pathlib import Path
 
 import xarray as xr
 
-import src.catmosphere_storm.forecast.config as config
+import catmosphere_storm.forecast.config as config
 
 logger = logging.getLogger(__name__)
 

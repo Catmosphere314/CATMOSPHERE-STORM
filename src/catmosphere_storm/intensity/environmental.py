@@ -18,7 +18,7 @@ import pandas as pd
 from scipy.stats import norm
 from scipy.optimize import curve_fit, least_squares
 import math
-import src.catmosphere_storm.observations.preprocessing as preprocessing
+import catmosphere_storm.observations.preprocessing as preprocessing
 from catmosphere_storm.common.siena_utils import solve_ridge
 import os
 import sys

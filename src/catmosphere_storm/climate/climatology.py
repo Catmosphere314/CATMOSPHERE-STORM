@@ -16,7 +16,7 @@ import os.path as op
 import cdsapi
 import pandas as pd
 import numpy as np
-import src.catmosphere_storm.climate.potential_intensity as potential_intensity
+import catmosphere_storm.climate.potential_intensity as potential_intensity
 from catmosphere_storm.common.siena_utils import (
     save_yearly_field,
     save_env_pool,

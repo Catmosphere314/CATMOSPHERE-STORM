@@ -35,8 +35,8 @@ def validate_residuals():
     For each basin × month × spatial cell, compute the pressure model
     residuals and compare the two-piece normal vs symmetric normal fit.
     """
-    import src.catmosphere_storm.observations.preprocessing as preprocessing
-    import src.catmosphere_storm.intensity.environmental as environmental
+    import catmosphere_storm.observations.preprocessing as preprocessing
+    import catmosphere_storm.intensity.environmental as environmental
 
     pres_variables = np.load(
         os.path.join(__location__, "TC_PRESSURE_VARIABLES.npy"), allow_pickle=True

@@ -133,10 +133,7 @@ def load_observed_monthly(
     dict : {month_int: monthly_anomaly_K}  (month_int may include 0 = Dec prev)
     """
     if source == "psl":
-        try:
-            import src.catmosphere_storm.forecast.psl_oni as psl_oni
-        except ImportError:  # pragma: no cover
-            import src.catmosphere_storm.forecast.psl_oni as psl_oni
+        import catmosphere_storm.forecast.psl_oni as psl_oni
         try:
             return psl_oni.load_observed_monthly_dict(target_year, init_month)
         except Exception as ex:

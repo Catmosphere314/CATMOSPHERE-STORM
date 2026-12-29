@@ -3,8 +3,8 @@
 These examples assume you have a working CDS API key in ~/.cdsapirc.
 """
 
-import src.catmosphere_storm.forecast.pipeline as pipeline
-import src.catmosphere_storm.forecast.config as config
+import catmosphere_storm.forecast.pipeline as pipeline
+import catmosphere_storm.forecast.config as config
 
 
 # =============================================================================
