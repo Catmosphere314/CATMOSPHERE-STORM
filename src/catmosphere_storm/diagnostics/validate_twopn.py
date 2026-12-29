@@ -15,9 +15,7 @@ import sys
 from scipy.stats import kstest, skew, norm
 from scipy.special import erf
 from scipy.optimize import least_squares
-
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 def _twopn_cdf(x, mu, std_neg, std_pos):
     """CDF of two-piece normal distribution."""
@@ -39,10 +37,10 @@ def validate_residuals():
     import catmosphere_storm.intensity.environmental as environmental
 
     pres_variables = np.load(
-        os.path.join(__location__, "TC_PRESSURE_VARIABLES.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "TC_PRESSURE_VARIABLES.npy"), allow_pickle=True
     ).item()
     coef_jm = np.load(
-        os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy"), allow_pickle=True
+        os.path.join(DATA_ROOT, "COEFFICIENTS_JM_PRESSURE.npy"), allow_pickle=True
     ).item()
 
     basin_names = ["EP", "NA", "NI", "SI", "SP", "WP"]
@@ -163,7 +161,7 @@ def validate_residuals():
             )
 
     df = pd.DataFrame(results)
-    out_path = os.path.join(__location__, "residual_distribution_diagnostic.csv")
+    out_path = os.path.join(DATA_ROOT, "residual_distribution_diagnostic.csv")
     df.to_csv(out_path, index=False)
     print(f"\nH3 Diagnostic saved to {out_path}")
     print(f"Total basin-month combos tested: {len(df)}")

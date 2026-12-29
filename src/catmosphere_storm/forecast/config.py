@@ -5,6 +5,7 @@ All other modules import from here.
 """
 
 from pathlib import Path
+from catmosphere_storm.paths import FORECAST_DATA_DIR
 
 # =============================================================================
 # Reference periods
@@ -104,7 +105,7 @@ LEADTIME_MONTHS = [1, 2, 3, 4, 5, 6]
 # =============================================================================
 # Paths
 # =============================================================================
-DATA_DIR = Path("./forecast_data")
+DATA_DIR = FORECAST_DATA_DIR
 ERA5_RAW_DIR = DATA_DIR / "era5_raw"  # raw monthly ERA5 downloads
 ERA5_CLIM_DIR = DATA_DIR / "era5_climatology"  # ERA5 monthly climatology (reusable)
 SEAS5_ANOMALY_DIR = DATA_DIR / "seas5_anomaly"  # SEAS5 anomaly downloads from CDS
