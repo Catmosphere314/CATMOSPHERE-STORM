@@ -29,7 +29,7 @@ from catmosphere_storm.geospatial.geography import LAND_DIST_PATH
 import pathlib
 import json
 from catmosphere_storm.climate.environment_grid import GLOBAL_LATITUDES, GLOBAL_LONGITUDES, regrid_to_025
-
+from catmosphere_storm.paths import DATA_ROOT
 
 
 def _get_ibtracs(url, local_path, file_name):
@@ -362,7 +362,7 @@ def climatology_data(year):
     """Download the necessary data if not yet in local."""
 
     # identifying local path (where this code is located)
-    local_path = os.getcwd()
+    local_path = DATA_ROOT
     year_list = [str(year) for year in range(year[0], year[1] + 1)]
 
     _download_monthly_mean_SLP(local_path, year_list)
@@ -630,7 +630,7 @@ def build_pooled_and_phase_climatologies(
     climate_index="ONI",
     threshold=0.5,
 ):
-    local_path = os.getcwd()
+    local_path = DATA_ROOT
 
     # Fetch and label climate index
     _get_climate_index(
@@ -728,7 +728,7 @@ def save_yearly_env_fields(climate_df, period):
     period : (start_year, end_year)
     """
 
-    local_path = os.getcwd()
+    local_path = DATA_ROOT
     out_dir = _env_yearly_dir(local_path)
     print(f"Saving yearly fields to {out_dir}")
 
