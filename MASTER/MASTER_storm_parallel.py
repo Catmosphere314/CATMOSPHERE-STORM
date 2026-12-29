@@ -716,9 +716,9 @@ def main():
             args.years * args.loop * len(phases) * len(args.basins) * len(args.forecast)
         )
     if args.outdir is not None:
-        full_outdir = os.path.join(__location__, args.outdir)
-        if not os.path.exists(full_outdir):
-            os.mkdir(full_outdir)
+        from pathlib import Path
+        outdir = Path(args.outdir).expanduser().resolve()
+        outdir.mkdir(parents=True, exist_ok=True)
 
     print("=" * 70)
     print("SIENA-IH-STORM Parallel Generation")
