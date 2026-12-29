@@ -443,8 +443,8 @@ def climatology_data(year):
         path = pathlib.Path(diag_path)
         path.mkdir(parents=True, exist_ok=True)
 
-        pd.DataFrame(h.fit_audit).to_csv(diag_path + "/fit_audit_ibtracs.csv")
-        h.audit_reconstruction_coverage(cleaned_ibtracs).to_csv(diag_path + "/audit_coverage_ibtracs.csv")
+        pd.DataFrame(h.fit_audit).to_csv(diag_path / "fit_audit_ibtracs.csv")
+        h.audit_reconstruction_coverage(cleaned_ibtracs).to_csv(diag_path / "audit_coverage_ibtracs.csv")
 
 
 ###########################################################

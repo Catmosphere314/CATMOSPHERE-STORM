@@ -273,15 +273,15 @@ def extract_data(data, final_year):
     Save the interpolated datasets as .npy files. These files will be used later on 
     and also come in handy when plotting IBTrACS data
     """
-    np.save(os.path.join(dir_path, "LATLIST_INTERP.npy"), lat_int)
-    np.save(os.path.join(dir_path, "LONLIST_INTERP.npy"), lon_int)
-    np.save(os.path.join(dir_path, "TIMELIST_INTERP.npy"), timelist)
-    np.save(os.path.join(dir_path, "WINDLIST_INTERP.npy"), wind_int)
-    np.save(os.path.join(dir_path, "PRESLIST_INTERP.npy"), pres_int)
-    np.save(os.path.join(dir_path, "RMAXLIST_INTERP.npy"), rmax_int)
-    np.save(os.path.join(dir_path, "MONTHLIST_INTERP.npy"), monthlist)
-    np.save(os.path.join(dir_path, "BASINLIST_INTERP.npy"), basinlist)
-    np.save(os.path.join(dir_path, "YEARLIST_INTERP.npy"), yearlist)
+    np.save(os.path.join(DATA_ROOT, "LATLIST_INTERP.npy"), lat_int)
+    np.save(os.path.join(DATA_ROOT, "LONLIST_INTERP.npy"), lon_int)
+    np.save(os.path.join(DATA_ROOT, "TIMELIST_INTERP.npy"), timelist)
+    np.save(os.path.join(DATA_ROOT, "WINDLIST_INTERP.npy"), wind_int)
+    np.save(os.path.join(DATA_ROOT, "PRESLIST_INTERP.npy"), pres_int)
+    np.save(os.path.join(DATA_ROOT, "RMAXLIST_INTERP.npy"), rmax_int)
+    np.save(os.path.join(DATA_ROOT, "MONTHLIST_INTERP.npy"), monthlist)
+    np.save(os.path.join(DATA_ROOT, "BASINLIST_INTERP.npy"), basinlist)
+    np.save(os.path.join(DATA_ROOT, "YEARLIST_INTERP.npy"), yearlist)
 
 
 # Real ERA5 year-month environmental lookup for the observed training tracks.
