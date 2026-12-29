@@ -9,7 +9,7 @@ from scipy.optimize import least_squares
 import json
 from pathlib import Path
 
-from catmosphere_storm.geospatial.land_fraction import get_land_fraction, LAND_FRACTION_PATH
+from catmosphere_storm.geospatial.geography import get_land_fraction, LAND_FRACTION_PATH
 from catmosphere_storm.geospatial.geography import is_land, LAND_MASK_PATH, geography_provenance
 from catmosphere_storm.common.siena_utils import TS_THRESHOLD_MS
 from catmosphere_storm.paths import PARAMETERS_DIR

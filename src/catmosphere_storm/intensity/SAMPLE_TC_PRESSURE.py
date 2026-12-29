@@ -41,7 +41,7 @@ from catmosphere_storm.intensity.decay import (
     WEIGHTS_PRESENT_FUTURE,
     DEFAULT_DECAY_PARAMETERS_PATH,
 )
-from catmosphere_storm.geospatial.land_fraction import get_land_fraction
+from catmosphere_storm.geospatial.geography import get_land_fraction
 from catmosphere_storm.intensity.et_transition import ETTransitionPredictor, load_et_transitions
 from catmosphere_storm.paths import DATA_ROOT
 
