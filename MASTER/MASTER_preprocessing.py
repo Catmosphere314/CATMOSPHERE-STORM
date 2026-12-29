@@ -33,10 +33,8 @@ from catmosphere_storm.intensity.et_transition import (
     save_et_transitions,
     DEFAULT_ET_TRANSITION_PATH,
 )
-from catmosphere_storm.paths import INPUT_FILE
+from catmosphere_storm.paths import INPUT_FILE, DATA_ROOT
 
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX FOR MASTER FOLDER?
-dir_path = __location__
 
 
 (
@@ -55,7 +53,7 @@ dir_path = __location__
 require_geography()  # Fail before hours of preprocessing if mask files are missing
 TC_file = "IBTrACS." + str(period[0]) + "_" + str(period[1]) + "v04r01_harmonized.nc"
 print("********************************")
-data = xr.open_dataset(os.path.join(__location__, TC_file), decode_times=False)
+data = xr.open_dataset(os.path.join(DATA_ROOT, TC_file), decode_times=False)
 
 df1 = data.to_dataframe()[
     [
@@ -102,7 +100,7 @@ print("*********************************")
 et_intervals = extract_transition_episodes(
     data,
     basins=["NA", "WP", "SI", "SP"],
-    base_dir=__location__,
+    base_dir=DATA_ROOT,
     max_gap_hours=6,
     first_episode_only=True,
 )
@@ -132,7 +130,7 @@ data.close()
 # Load ONI / climate index table
 # ============================================================================
 print("********************************")
-oni_table = load_climate_index_table(os.path.join(__location__, "climate_index.csv"))
+oni_table = load_climate_index_table(os.path.join(DATA_ROOT, "climate_index.csv"))
 
 # ============================================================================
 # C4 FIX: Count active-season months per ENSO phase (exposure denominator)
@@ -159,7 +157,7 @@ nyear = [n_years] * 6
 
 # Climate index is still needed for legacy genesis statistics,
 # but not for selecting pressure-model environmental fields.
-oni_table = load_climate_index_table(os.path.join(__location__, "climate_index.csv"))
+oni_table = load_climate_index_table(os.path.join(DATA_ROOT, "climate_index.csv"))
 
 # Restrict phase exposure to the same calibration period.
 oni_table = oni_table.loc[oni_table["year"].between(period[0], period[1])].copy()

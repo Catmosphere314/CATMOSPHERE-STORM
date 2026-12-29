@@ -14,10 +14,8 @@ import sys
 import catmosphere_storm.common.import_data as import_data
 import catmosphere_storm.climate.climatology as climatology
 from catmosphere_storm.geospatial.geography import require_geography
-from catmosphere_storm.paths import INPUT_FILE
+from catmosphere_storm.paths import INPUT_FILE, DATA_ROOT
 
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
 
 
 (
@@ -62,5 +60,5 @@ if genesis_weighting == "GLM":
     selected = ["EP", "NA", "NI", "SI", "SP", "WP"]
     needed = [selected[i] for i in idx_basin if selected[i] in ("NA", "EP", "WP", "SP")]
     if needed:
-        build_historical_features(__location__, period=period, basins=needed)
+        build_historical_features(DATA_ROOT, period=period, basins=needed)
         print("Historical GLM complementary features saved")

@@ -75,8 +75,7 @@ from catmosphere_storm.common.siena_utils import (
 # Bias-correction pipeline (replaces raw SEAS5 download)
 from catmosphere_storm.forecast import loader as seas5_loader
 from catmosphere_storm.forecast import enso as seas5_enso
-
-__location__ = os.path.realpath(os.getcwd())
+from catmosphere_storm.paths import INPUT_FILE, DATA_ROOT
 
 
 # =========================================================================
@@ -387,13 +386,13 @@ def process_member(
             pmin, vmax = compute_pi_field_simplified(sst, mslp)
 
         # Save
-        save_yearly_field(__location__, "VWS", env_year, valid_month, vws)
-        save_yearly_field(__location__, "RH600", env_year, valid_month, rh600)
-        save_yearly_field(__location__, "MSLP", env_year, valid_month, mslp)
-        save_yearly_field(__location__, "SST", env_year, valid_month, sst)
-        save_yearly_field(__location__, "PI", env_year, valid_month, pmin)
-        save_yearly_field(__location__, "VMAX_PI", env_year, valid_month, vmax)
-        save_yearly_field(__location__, "VORT850", env_year, valid_month, vort850)
+        save_yearly_field(DATA_ROOT, "VWS", env_year, valid_month, vws)
+        save_yearly_field(DATA_ROOT, "RH600", env_year, valid_month, rh600)
+        save_yearly_field(DATA_ROOT, "MSLP", env_year, valid_month, mslp)
+        save_yearly_field(DATA_ROOT, "SST", env_year, valid_month, sst)
+        save_yearly_field(DATA_ROOT, "PI", env_year, valid_month, pmin)
+        save_yearly_field(DATA_ROOT, "VMAX_PI", env_year, valid_month, vmax)
+        save_yearly_field(DATA_ROOT, "VORT850", env_year, valid_month, vort850)
 
         print(f"    month {valid_month} (lead {t_idx + 1}) saved")
 
@@ -426,7 +425,7 @@ def load_oni_climatology():
     Per-month baseline Nino 3.4 SST from ERA5 Monthly_mean_SST.nc
     over the 1991-2020 climatology period.
     """
-    sst_nc = os.path.join(__location__, "Monthly_mean_SST.nc")
+    sst_nc = os.path.join(DATA_ROOT, "Monthly_mean_SST.nc")
     if not os.path.exists(sst_nc):
         return None
 
@@ -526,7 +525,7 @@ def build_phase_schedule_from_seas5(
     era5_sst_clim = seas5_loader.load_era5_sst_climatology_oni()
 
     csv_full_path = (
-        os.path.join(__location__, climate_index_path) if climate_index_path else None
+        os.path.join(DATA_ROOT, climate_index_path) if climate_index_path else None
     )
 
     return seas5_enso.phase_schedule_from_corrected(
@@ -675,7 +674,7 @@ def _run_single_member(
     # Legacy modes do not need this extra preparation.
     from catmosphere_storm.common.import_data import input_data as _load_input
 
-    _settings = _load_input("input.dat")
+    _settings = _load_input(INPUT_FILE)
     if _settings[-1] == "GLM":
         from catmosphere_storm.genesis.genesis_complementary import build_forecast_features
 
@@ -687,7 +686,7 @@ def _run_single_member(
         ]
         if _selected:
             build_forecast_features(
-                __location__,
+                DATA_ROOT,
                 init_date=init_date,
                 lead_months=lead_months,
                 env_year=env_year,

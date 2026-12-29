@@ -24,10 +24,7 @@ import time
 import multiprocessing as mp
 from functools import partial
 from catmosphere_storm.climate.season_scenarios import independent_seed
-
-
-__location__ = os.path.realpath(os.getcwd())
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 
 def _write_scenario_sidecars(outpath, scenario_records, genesis_mode):
@@ -145,7 +142,7 @@ def _run_single_job_historical(
     # ---- Load year pool (tiny JSON, fast) ----
     env_pool = None
     if use_yearly:
-        env_pool = load_env_pool(__location__)
+        env_pool = load_env_pool(DATA_ROOT)
         if not env_pool:
             env_pool = None
 
@@ -177,7 +174,7 @@ def _run_single_job_historical(
     if genesis_mode == "GLM":
         from catmosphere_storm.genesis.SAMPLE_GENESIS_GLM import GenesisGLMSampler
 
-        glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=__location__)
+        glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=DATA_ROOT)
         missing_downstream = set(glm_sampler.months) - set(active_months)
         if missing_downstream:
             raise ValueError(
@@ -193,7 +190,7 @@ def _run_single_job_historical(
     if genesis_mode == "GLM":
         import pandas as pd
 
-        df_phase = pd.read_csv(os.path.join(__location__, "climate_index.csv"))
+        df_phase = pd.read_csv(os.path.join(DATA_ROOT, "climate_index.csv"))
         phase_lookup = {
             (int(r.year), int(r.month)): str(r.phase) for r in df_phase.itertuples()
         }
@@ -288,9 +285,9 @@ def _run_single_job_historical(
     # ── Output filename includes forecast tag ──
     out = f"STORM_DATA_IBTRACS_{basin}_{phase}_{years_per_loop}_YEARS_{loop_idx}.txt"
     if outdir is None:
-        outpath = os.path.join(__location__, out)
+        outpath = os.path.join(DATA_ROOT, out)
     else:
-        outpath = os.path.join(__location__, outdir, out)
+        outpath = os.path.join(DATA_ROOT, outdir, out)
 
     TC_data = validate_simulation_output(data=TC_data, genesis_mode=genesis_mode)
     np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
@@ -363,7 +360,7 @@ def _run_single_job_forecast(
     # ---- Load year pool (tiny JSON, fast) ----
     env_pool = None
     if use_yearly:
-        env_pool = load_env_pool(__location__)
+        env_pool = load_env_pool(DATA_ROOT)
         if not env_pool:
             env_pool = None
 
@@ -380,7 +377,7 @@ def _run_single_job_forecast(
     active_months = _months_all[_basin_idx]
 
     # ---- Forecast mode setup ----
-    forecast_cfg = load_forecast_config(os.path.join(__location__, member))
+    forecast_cfg = load_forecast_config(os.path.join(DATA_ROOT, member))
     month_phases = get_month_phases(forecast_cfg, active_months)
     member_num = forecast_cfg.get("ensemble_member", 0)
 
@@ -388,7 +385,7 @@ def _run_single_job_forecast(
     if genesis_mode == "GLM":
         from catmosphere_storm.genesis.SAMPLE_GENESIS_GLM import GenesisGLMSampler
 
-        glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=__location__)
+        glm_sampler = GenesisGLMSampler.load(basin=basin, base_dir=DATA_ROOT)
         missing_downstream = set(glm_sampler.months) - set(active_months)
         if missing_downstream:
             raise ValueError(
@@ -403,11 +400,11 @@ def _run_single_job_forecast(
         # SP March 2027 must NOT be treated as observed March 2026.
     else:
         poisson_phase_rate = np.load(
-            os.path.join(__location__, "POISSON_GENESIS_PARAMETERS_PHASE.npy"),
+            os.path.join(DATA_ROOT, "POISSON_GENESIS_PARAMETERS_PHASE.npy"),
             allow_pickle=True,
         ).item()
         genesis_months_phase = np.load(
-            os.path.join(__location__, "GENESIS_MONTHS_PHASE.npy"),
+            os.path.join(DATA_ROOT, "GENESIS_MONTHS_PHASE.npy"),
             allow_pickle=True,
         ).item()
 
@@ -423,7 +420,7 @@ def _run_single_job_forecast(
     if genesis_mode == "GLM":
         import pandas as pd
 
-        df_phase = pd.read_csv(os.path.join(__location__, "climate_index.csv"))
+        df_phase = pd.read_csv(os.path.join(DATA_ROOT, "climate_index.csv"))
         phase_lookup = {
             (int(r.year), int(r.month)): str(r.phase) for r in df_phase.itertuples()
         }
@@ -547,9 +544,9 @@ def _run_single_job_forecast(
         f"_{years_per_loop}_YEARS_{loop_idx}.txt"
     )
     if outdir is None:
-        outpath = os.path.join(__location__, out)
+        outpath = os.path.join(DATA_ROOT, out)
     else:
-        outpath = os.path.join(__location__, outdir + "/" + out)
+        outpath = os.path.join(DATA_ROOT, outdir + "/" + out)
     
     TC_data = validate_simulation_output(TC_data, genesis_mode)
     np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
@@ -661,7 +658,7 @@ def main():
             candidates = sorted(set(args.historical_season_list))
             # Narrow to candidate labels; do not 'compress' sparse candidate years.
             all_available = candidate_years_from_files(
-                __location__,
+                DATA_ROOT,
                 {b: ACTIVE_MONTHS[b] for b in args.basins},
                 min(candidates),
                 max(candidates),
@@ -675,7 +672,7 @@ def main():
                 )
         else:
             valid_seasons = candidate_years_from_files(
-                __location__,
+                DATA_ROOT,
                 {b: ACTIVE_MONTHS[b] for b in args.basins},
                 lo,
                 hi,
