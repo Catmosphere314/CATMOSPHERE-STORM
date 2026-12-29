@@ -8,9 +8,7 @@ from catmosphere_storm.genesis.SELECT_BASIN import Basins_WMO
 from catmosphere_storm.common.siena_utils import normalize_phase
 from catmosphere_storm.genesis.genesis_matrix import _blend_genesis_with_env, compute_gpi_field
 from catmosphere_storm.geospatial.geography import is_land
-
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
+from catmosphere_storm.paths import DATA_ROOT
 
 
 def Check_NA_formation(lat, lon):
@@ -107,20 +105,20 @@ def Startingpoint(
 
         # file path to the 1x1 degree matrix for genesis (fallback pooled)
         grid_path_pooled = os.path.join(
-            dir_path, f"GRID_GENESIS_MATRIX_{idx}_{month}.txt"
+            DATA_ROOT, f"GRID_GENESIS_MATRIX_{idx}_{month}.txt"
         )
         empirical_path_pooled = os.path.join(
-            dir_path, f"GRID_GENESIS_EMPIRICAL_MATRIX_{idx}_{month}.txt"
+            DATA_ROOT, f"GRID_GENESIS_EMPIRICAL_MATRIX_{idx}_{month}.txt"
         )
         grid_path_phase = None
         empirical_path_phase = None
 
         if effective_phase is not None:  # ← was: if phase is not None
             grid_path_phase = os.path.join(
-                dir_path, f"GRID_GENESIS_MATRIX_{idx}_{month}_{effective_phase}.txt"
+                DATA_ROOT, f"GRID_GENESIS_MATRIX_{idx}_{month}_{effective_phase}.txt"
             )
             empirical_path_phase = os.path.join(
-                dir_path,
+                DATA_ROOT,
                 f"GRID_GENESIS_EMPIRICAL_MATRIX_{idx}_{month}_{effective_phase}.txt",
             )
 

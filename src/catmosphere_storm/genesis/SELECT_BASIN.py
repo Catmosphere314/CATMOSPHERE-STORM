@@ -8,30 +8,29 @@ import random
 import os
 import sys
 from catmosphere_storm.common.siena_utils import normalize_phase, phase_code
+from catmosphere_storm.paths import DATA_ROOT
 
 
-__location__ = os.path.realpath(os.getcwd())
-dir_path = __location__
 def Genesis_month(idx, storms, phase=None):
     phase = normalize_phase(phase)
-    if phase is not None and os.path.exists(os.path.join(__location__, 'GENESIS_MONTHS_PHASE.npy')):
-        monthlist = np.load(os.path.join(__location__, 'GENESIS_MONTHS_PHASE.npy'), allow_pickle=True).item()
+    if phase is not None and os.path.exists(os.path.join(DATA_ROOT, 'GENESIS_MONTHS_PHASE.npy')):
+        monthlist = np.load(os.path.join(DATA_ROOT, 'GENESIS_MONTHS_PHASE.npy'), allow_pickle=True).item()
         choices = monthlist[idx].get(phase, [])
         if len(choices) > 0:
             return [int(np.random.choice(choices)) for _ in range(storms)]
-    monthlist=np.load(os.path.join(__location__,'GENESIS_MONTHS.npy'),allow_pickle=True).item()
+    monthlist=np.load(os.path.join(DATA_ROOT,'GENESIS_MONTHS.npy'),allow_pickle=True).item()
     return [int(np.random.choice(monthlist[idx])) for _ in range(storms)]
 
 
 def Storms(idx, phase=None):
     phase = normalize_phase(phase)
-    if phase is not None and os.path.exists(os.path.join(__location__, 'POISSON_GENESIS_PARAMETERS_PHASE.npy')):
-        mu_dict = np.load(os.path.join(__location__, 'POISSON_GENESIS_PARAMETERS_PHASE.npy'), allow_pickle=True).item()
+    if phase is not None and os.path.exists(os.path.join(DATA_ROOT, 'POISSON_GENESIS_PARAMETERS_PHASE.npy')):
+        mu_dict = np.load(os.path.join(DATA_ROOT, 'POISSON_GENESIS_PARAMETERS_PHASE.npy'), allow_pickle=True).item()
         mu = mu_dict[idx].get(phase_code(phase), 0)
         if mu > 0:
             poisson=np.random.poisson(mu,10000)
             return int(random.choice(poisson))
-    mu_list=np.loadtxt(os.path.join(__location__,'POISSON_GENESIS_PARAMETERS.txt'))
+    mu_list=np.loadtxt(os.path.join(DATA_ROOT,'POISSON_GENESIS_PARAMETERS.txt'))
     mu=float(mu_list[idx])
     poisson=np.random.poisson(mu,10000)
     return int(random.choice(poisson))

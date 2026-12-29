@@ -13,6 +13,7 @@ from scipy.interpolate import griddata
 import matplotlib.pyplot as plt
 from catmosphere_storm.common.siena_utils import load_monthly_field, load_field_with_year_fallback
 from scipy.ndimage import zoom
+from catmosphere_storm.paths import DATA_ROOT
 
 
 # Genesis-prior validity masks for environmental genesis fields.
@@ -48,8 +49,6 @@ def basin_cell_centers(basin, rows, cols):
     return LAT, LON
 
 
-__location__ = os.path.realpath(os.getcwd())  # TEMP FIX?
-dir_path = __location__
 # No Natural Earth polygon union or 0.1-degree legacy mask at import time.
 # All genesis spatial filtering uses the shared OpenStreetMap 0.01-degree mask.
 
@@ -203,7 +202,7 @@ def Change_genesis_locations_STORM():
         "WP": [5, 6, 7, 8, 9, 10, 11],
     }
     locations = np.load(
-        os.path.join(__location__, "GEN_LOC.npy"), allow_pickle=True, encoding="latin1"
+        os.path.join(DATA_ROOT, "GEN_LOC.npy"), allow_pickle=True, encoding="latin1"
     ).item()
 
     for basin, idx in zip(["EP", "NA", "NI", "SI", "SP", "WP"], range(0, 6)):
@@ -212,7 +211,7 @@ def Change_genesis_locations_STORM():
             genesis_grids = create_1deg_grid(matrix_dict, basin, month)
             np.savetxt(
                 os.path.join(
-                    __location__, "GRID_GENESIS_MATRIX_{}_{}.txt".format(idx, month)
+                    DATA_ROOT, "GRID_GENESIS_MATRIX_{}_{}.txt".format(idx, month)
                 ),
                 genesis_grids,
             )
@@ -257,7 +256,7 @@ def build_environmental_genesis_factor(basin, month, phase=None):
     # Load PI (thermodynamic or empirical)
     try:
         pi_global = load_monthly_field(
-            __location__, "Monthly_mean_PI", month, phase=phase_str
+            DATA_ROOT, "Monthly_mean_PI", month, phase=phase_str
         )
         # Extract basin region — PI is on global SST grid (721 x 1440, 0.25deg)
         lat_grid = np.linspace(90, -90, pi_global.shape[0])
@@ -280,7 +279,7 @@ def build_environmental_genesis_factor(basin, month, phase=None):
     # Load VWS
     try:
         vws_global = load_monthly_field(
-            __location__, "Monthly_mean_VWS", month, phase=phase_str
+            DATA_ROOT, "Monthly_mean_VWS", month, phase=phase_str
         )
         lat_grid = np.linspace(90, -90, vws_global.shape[0])
         lon_grid = np.linspace(0, 359.75, vws_global.shape[1])
@@ -300,7 +299,7 @@ def build_environmental_genesis_factor(basin, month, phase=None):
     # Load RH600
     try:
         rh_global = load_monthly_field(
-            __location__, "Monthly_mean_RH600", month, phase=phase_str
+            DATA_ROOT, "Monthly_mean_RH600", month, phase=phase_str
         )
         lat_grid = np.linspace(90, -90, rh_global.shape[0])
         lon_grid = np.linspace(0, 359.75, rh_global.shape[1])
@@ -529,10 +528,10 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
     genesis_mode = genesis_weighting
 
     locations = np.load(
-        os.path.join(__location__, "GEN_LOC.npy"), allow_pickle=True, encoding="latin1"
+        os.path.join(DATA_ROOT, "GEN_LOC.npy"), allow_pickle=True, encoding="latin1"
     ).item()
     locations_phase = None
-    phase_path = os.path.join(__location__, "GEN_LOC_PHASE.npy")
+    phase_path = os.path.join(DATA_ROOT, "GEN_LOC_PHASE.npy")
     if os.path.exists(phase_path):
         locations_phase = np.load(
             phase_path, allow_pickle=True, encoding="latin1"
@@ -551,7 +550,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
 
             np.savetxt(
                 os.path.join(
-                    __location__,
+                    DATA_ROOT,
                     "GRID_GENESIS_EMPIRICAL_MATRIX_{}_{}.txt".format(idx, month),
                 ),
                 genesis_empirical,
@@ -561,7 +560,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
                 env_weight = compute_gpi_field(basin, month, phase=None)
                 np.savetxt(
                     os.path.join(
-                        __location__, "GRID_GPIMIX_MATRIX_{}_{}.txt".format(idx, month)
+                        DATA_ROOT, "GRID_GPIMIX_MATRIX_{}_{}.txt".format(idx, month)
                     ),
                     env_weight,
                 )
@@ -569,7 +568,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
                 genesis_grids = compute_gpi_field(basin, month, phase=None)
                 np.savetxt(
                     os.path.join(
-                        __location__, "GRID_GPI_MATRIX_{}_{}.txt".format(idx, month)
+                        DATA_ROOT, "GRID_GPI_MATRIX_{}_{}.txt".format(idx, month)
                     ),
                     genesis_grids,
                 )
@@ -579,7 +578,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
                 )
                 np.savetxt(
                     os.path.join(
-                        __location__, "GRID_ENVPI_MATRIX_{}_{}.txt".format(idx, month)
+                        DATA_ROOT, "GRID_ENVPI_MATRIX_{}_{}.txt".format(idx, month)
                     ),
                     env_weight,
                 )
@@ -596,7 +595,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
 
             np.savetxt(
                 os.path.join(
-                    __location__, "GRID_GENESIS_MATRIX_{}_{}.txt".format(idx, month)
+                    DATA_ROOT, "GRID_GENESIS_MATRIX_{}_{}.txt".format(idx, month)
                 ),
                 genesis_grids,
             )
@@ -611,7 +610,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
                             f"only {len(phase_locs)} events (min={MIN_GENESIS_FOR_PHASE_GRID})"
                         )
                         stale = os.path.join(
-                            __location__,
+                            DATA_ROOT,
                             "GRID_GENESIS_MATRIX_{}_{}_{}.txt".format(
                                 idx, month, phase
                             ),
@@ -631,7 +630,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
                         genesis_phase_empirical = np.array(genesis_phase, copy=True)
                         np.savetxt(
                             os.path.join(
-                                __location__,
+                                DATA_ROOT,
                                 "GRID_GENESIS_EMPIRICAL_MATRIX_{}_{}_{}.txt".format(
                                     idx, month, phase
                                 ),
@@ -662,7 +661,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
 
                         np.savetxt(
                             os.path.join(
-                                __location__,
+                                DATA_ROOT,
                                 "GRID_GENESIS_MATRIX_{}_{}_{}.txt".format(
                                     idx, month, phase
                                 ),
@@ -672,7 +671,7 @@ def Change_genesis_locations(idx_basin, months, genesis_weighting):
                     except Exception as e:
                         print(f"  Phase grid failed for {basin}/{month}/{phase}: {e}")
                         stale = os.path.join(
-                            __location__,
+                            DATA_ROOT,
                             "GRID_GENESIS_MATRIX_{}_{}_{}.txt".format(
                                 idx, month, phase
                             ),
@@ -716,7 +715,7 @@ def compute_gpi_field(basin, month, phase=None, env_year=None):
     # --- Load fields ---
     try:
         vort_global = load_field_with_year_fallback(
-            __location__, "VORT850", month, phase=phase_str, env_year=env_year
+            DATA_ROOT, "VORT850", month, phase=phase_str, env_year=env_year
         )
     except Exception:
         print(f"  GPI: Missing VORT850 for month={month}, phase={phase_str}")
@@ -724,7 +723,7 @@ def compute_gpi_field(basin, month, phase=None, env_year=None):
 
     try:
         rh_global = load_field_with_year_fallback(
-            __location__, "RH600", month, phase=phase_str, env_year=env_year
+            DATA_ROOT, "RH600", month, phase=phase_str, env_year=env_year
         )
     except Exception:
         print(f"  GPI: Missing RH600 for month={month}, phase={phase_str}")
@@ -732,7 +731,7 @@ def compute_gpi_field(basin, month, phase=None, env_year=None):
 
     try:
         vpot_global = load_field_with_year_fallback(
-            __location__, "VMAX_PI", month, phase=phase_str, env_year=env_year
+            DATA_ROOT, "VMAX_PI", month, phase=phase_str, env_year=env_year
         )
     except Exception:
         print(f"  GPI: Missing VMAX_PI for month={month}, phase={phase_str}")
@@ -740,7 +739,7 @@ def compute_gpi_field(basin, month, phase=None, env_year=None):
 
     try:
         vws_global = load_field_with_year_fallback(
-            __location__, "VWS", month, phase=phase_str, env_year=env_year
+            DATA_ROOT, "VWS", month, phase=phase_str, env_year=env_year
         )
     except Exception:
         print(f"  GPI: Missing VWS for month={month}, phase={phase_str}")
@@ -912,7 +911,7 @@ def genesis_glm_fitting(
         for b in basins
     }
 
-    genesis_all = gd.load_first_ts_genesis(Path(__location__), basins)
+    genesis_all = gd.load_first_ts_genesis(Path(DATA_ROOT), basins)
     coarse_exposure = {basin: gd.build_osm_exposure(basin) for basin in basins}
 
     # Genesis boundaries are narrower than full storm/track boundaries by design.
@@ -937,7 +936,7 @@ def genesis_glm_fitting(
     for basin, cfg in config_basins.items():
         print("Loading", basin, "...", flush=True)
         env_1deg[basin] = gd.load_basin_environment(
-            os.path.join(__location__, "env_yearly"),
+            os.path.join(DATA_ROOT, "env_yearly"),
             cfg,
         )
 
@@ -945,14 +944,14 @@ def genesis_glm_fitting(
     for basin in ("NA", "EP"):
         if basin in basins:
             yearly_sst = gd.yearly_relative_sst(
-                os.path.join(__location__, "env_yearly"), config_basins[basin]
+                os.path.join(DATA_ROOT, "env_yearly"), config_basins[basin]
             )
             climate_extra[basin] = gd.na_ep_climate_monthly(
                 yearly_sst, config_basins[basin]
             )
     if "WP" in basins:
         climate_extra["WP"] = gd.wp_eio_dynamic(
-            os.path.join(__location__, "Monthly_mean_SST.nc"), config_basins["WP"]
+            os.path.join(DATA_ROOT, "Monthly_mean_SST.nc"), config_basins["WP"]
         )
     if "SP" in basins:
         from catmosphere_storm.genesis.genesis_complementary import sp_roni_from_proxy
@@ -961,10 +960,10 @@ def genesis_glm_fitting(
         if sp_mode not in ("official", "calibrated_proxy", "era5_proxy"):
             raise ValueError(f"Invalid STORM_SP_RONI_MODE={sp_mode!r}")
         if sp_mode == "era5_proxy":
-            climate_extra["SP"] = sp_roni_from_proxy(__location__, config_basins["SP"])
+            climate_extra["SP"] = sp_roni_from_proxy(DATA_ROOT, config_basins["SP"])
         else:
             climate_extra["SP"] = gd.sp_roni_monthly(
-                os.path.join(__location__, "roni.csv"), config_basins["SP"]
+                os.path.join(DATA_ROOT, "roni.csv"), config_basins["SP"]
             )
 
     model_df = {}
@@ -1004,7 +1003,7 @@ def genesis_glm_fitting(
         ).fit()
 
     if save_prepared:
-        target = Path(__location__) / "genesis_prepared"
+        target = Path(DATA_ROOT) / "genesis_prepared"
         target.mkdir(parents=True, exist_ok=True)
 
         for basin in basins:
@@ -1042,7 +1041,7 @@ def genesis_glm_fitting(
             if basin in ("WP", "SP"):
                 from catmosphere_storm.genesis.genesis_complementary import load_reference
 
-                monthly_ref = load_reference(__location__)
+                monthly_ref = load_reference(DATA_ROOT)
                 # if monthly_ref["historical_period"] != [int(period[0]), int(period[1])]:
                 #     raise ValueError(
                 #         "Monthly climate reference historical period does not match GLM fitting period; rerun MASTER_climatology"
