@@ -40,17 +40,12 @@ from urllib.request import Request, urlopen
 import numpy as np
 import pandas as pd
 
-try:
-    import src.catmosphere_storm.forecast.config as config
-except ImportError:  # pragma: no cover
-    import config
-    
+from . import config
 
 logger = logging.getLogger(__name__)
 
 PSL_NINA34_URL = "https://psl.noaa.gov/data/correlation/nina34.anom.data"
 
-from . import config
 
 DEFAULT_CACHE = config.DATA_DIR / "psl_nina34.txt"
 
