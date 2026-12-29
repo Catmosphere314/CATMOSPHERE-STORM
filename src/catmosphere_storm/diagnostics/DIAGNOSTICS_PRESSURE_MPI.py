@@ -23,10 +23,7 @@ import numpy as np
 import pandas as pd
 import os
 import sys
-
-dir_path = os.path.dirname(os.path.realpath(sys.argv[0]))
-__location__ = os.path.realpath(os.path.join(os.getcwd(), os.path.dirname(__file__)))
-
+from catmosphere_storm.paths import DATA_ROOT, INPUT_FILE
 # ── Basin metadata ──────────────────────────────────────────────────────
 BASIN_NAMES = ["EP", "NA", "NI", "SI", "SP", "WP"]
 MONTHS_DEFAULT = [
@@ -44,7 +41,7 @@ def load_input_months():
     try:
         import catmosphere_storm.common.import_data as import_data
 
-        _, _, _, _, months, *_ = import_data.input_data("input.dat")
+        _, _, _, _, months, *_ = import_data.input_data(INPUT_FILE)
         return months
     except Exception:
         return MONTHS_DEFAULT
@@ -70,7 +67,7 @@ def diagnose_exponential_term():
 
     Returns a DataFrame with one row per (basin, month, lat_cell, lon_cell).
     """
-    coef_path = os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy")
+    coef_path = os.path.join(DATA_ROOT, "COEFFICIENTS_JM_PRESSURE.npy")
     if not os.path.exists(coef_path):
         print("ERROR: COEFFICIENTS_JM_PRESSURE.npy not found. Run preprocessing first.")
         return None
@@ -172,7 +169,7 @@ def diagnose_mpi_consistency():
     """
     import catmosphere_storm.observations.preprocessing as preprocessing
 
-    coef_path = os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy")
+    coef_path = os.path.join(DATA_ROOT, "COEFFICIENTS_JM_PRESSURE.npy")
     if not os.path.exists(coef_path):
         print("ERROR: COEFFICIENTS_JM_PRESSURE.npy not found.")
         return None
@@ -185,7 +182,7 @@ def diagnose_mpi_consistency():
         ds = pd.HDFStore  # dummy
         import xarray as xr
 
-        ds_env = xr.open_dataset(os.path.join(__location__, "Monthly_mean_SST.nc"))
+        ds_env = xr.open_dataset(os.path.join(DATA_ROOT, "Monthly_mean_SST.nc"))
         lat_global = ds_env.latitude.values
         lon_global = ds_env.longitude.values
         ds_env.close()
@@ -220,7 +217,7 @@ def diagnose_mpi_consistency():
                 continue
 
             # ── Load the runtime PI field (what SAMPLE_TC_PRESSURE sees) ──
-            pi_path = os.path.join(__location__, f"Monthly_mean_PI_{month}.txt")
+            pi_path = os.path.join(DATA_ROOT, f"Monthly_mean_PI_{month}.txt")
             pi_field = None
             pi_source = "NONE"
             if os.path.exists(pi_path):
@@ -337,8 +334,8 @@ def diagnose_vws_rh_centering():
         which tells you how much each predictor actually moves dp1
       - The mean absorption: c_vws * mean(VWS) and c_rh * mean(RH)
     """
-    pres_var_path = os.path.join(__location__, "TC_PRESSURE_VARIABLES.npy")
-    coef_path = os.path.join(__location__, "COEFFICIENTS_JM_PRESSURE.npy")
+    pres_var_path = os.path.join(DATA_ROOT, "TC_PRESSURE_VARIABLES.npy")
+    coef_path = os.path.join(DATA_ROOT, "COEFFICIENTS_JM_PRESSURE.npy")
 
     if not os.path.exists(pres_var_path) or not os.path.exists(coef_path):
         print("ERROR: Required .npy files not found. Run preprocessing first.")
@@ -701,24 +698,24 @@ if __name__ == "__main__":
     print("§4  Exponential term sign convention...")
     df_exp = diagnose_exponential_term()
     if df_exp is not None:
-        out4 = os.path.join(__location__, "diagnostic_pressure_coefficients.csv")
+        out4 = os.path.join(DATA_ROOT, "diagnostic_pressure_coefficients.csv")
         df_exp.to_csv(out4, index=False)
         print(f"  Saved: {out4} ({len(df_exp)} cells)")
 
     print("§5  MPI consistency...")
     df_mpi = diagnose_mpi_consistency()
     if df_mpi is not None:
-        out5 = os.path.join(__location__, "diagnostic_mpi_consistency.csv")
+        out5 = os.path.join(DATA_ROOT, "diagnostic_mpi_consistency.csv")
         df_mpi.to_csv(out5, index=False)
         print(f"  Saved: {out5} ({len(df_mpi)} cells)")
 
     print("§6  VWS/RH centering...")
     df_vws = diagnose_vws_rh_centering()
     if df_vws is not None:
-        out6 = os.path.join(__location__, "diagnostic_vws_rh_centering.csv")
+        out6 = os.path.join(DATA_ROOT, "diagnostic_vws_rh_centering.csv")
         df_vws.to_csv(out6, index=False)
         print(f"  Saved: {out6} ({len(df_vws)} basins)")
 
-    summary_path = os.path.join(__location__, "diagnostic_summary.txt")
+    summary_path = os.path.join(DATA_ROOT, "diagnostic_summary.txt")
     write_summary(df_exp, df_mpi, df_vws, summary_path)
     print(f"\nSummary: {summary_path}")
