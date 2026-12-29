@@ -25,7 +25,7 @@ import multiprocessing as mp
 from functools import partial
 from catmosphere_storm.climate.season_scenarios import independent_seed
 from catmosphere_storm.paths import DATA_ROOT
-
+from pathlib import Path
 
 def _write_scenario_sidecars(outpath, scenario_records, genesis_mode):
     """Save scenarios even when no storms formed; never change 15 base columns."""
@@ -377,7 +377,7 @@ def _run_single_job_forecast(
     active_months = _months_all[_basin_idx]
 
     # ---- Forecast mode setup ----
-    forecast_cfg = load_forecast_config(os.path.join(DATA_ROOT, member))
+    forecast_cfg = load_forecast_config(member)
     month_phases = get_month_phases(forecast_cfg, active_months)
     member_num = forecast_cfg.get("ensemble_member", 0)
 
@@ -546,7 +546,7 @@ def _run_single_job_forecast(
     if outdir is None:
         outpath = os.path.join(DATA_ROOT, out)
     else:
-        outpath = os.path.join(DATA_ROOT, outdir + "/" + out)
+        outpath = os.path.join(outdir, out)
     
     TC_data = validate_simulation_output(TC_data, genesis_mode)
     np.savetxt(outpath, TC_data, fmt="%5s", delimiter=",")
@@ -634,6 +634,15 @@ def main():
     )
     args = parser.parse_args()
 
+    if args.forecast is not None:
+        config_paths = [Path(value).expanduser().resolve() for value in args.forecast]
+
+        for path in config_paths:
+            if not path.is_file():
+                parser.error(f"Forecast configuration file does not exist: {path}")
+
+        args.forecast = config_paths
+
     # GLM: one climate-conditioned catalogue, not three separately phase-
     # conditioned catalogues. An explicit season-year list can restrict ENSO.
     import catmosphere_storm.common.import_data as import_data
@@ -713,9 +722,9 @@ def main():
             args.years * args.loop * len(phases) * len(args.basins) * len(args.forecast)
         )
     if args.outdir is not None:
-        from pathlib import Path
         outdir = Path(args.outdir).expanduser().resolve()
         outdir.mkdir(parents=True, exist_ok=True)
+        args.outdir = str(Path(args.outdir).expanduser().resolve())
 
     print("=" * 70)
     print("SIENA-IH-STORM Parallel Generation")
